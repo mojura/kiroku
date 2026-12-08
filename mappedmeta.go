@@ -6,7 +6,6 @@ import (
 	"path"
 	"sync"
 
-	"github.com/edsrzf/mmap-go"
 	"github.com/gdbu/errors"
 )
 
@@ -32,7 +31,7 @@ type mappedMeta struct {
 
 	m  *Meta
 	f  *os.File
-	mm mmap.MMap
+	mm []byte
 
 	closed bool
 }
@@ -107,7 +106,7 @@ func (m *mappedMeta) mapMeta() (err error) {
 	}
 
 	// Map bytes equal to the size of the Meta
-	if m.mm, err = mapRegion(m.f, int(metaSize), os.O_RDWR, 0, 0); err != nil {
+	if m.mm, err = mapRegion(m.f, int(metaSize)); err != nil {
 		err = fmt.Errorf("error initializing MMAP: %v", err)
 		return
 	}
@@ -125,7 +124,7 @@ func (m *mappedMeta) unmapMeta() (err error) {
 	}
 
 	// Unmap MMAP file
-	err = m.mm.Unmap()
+	err = unmapRegion(m.mm)
 	// Unset mmap value
 	m.mm = nil
 	// Unset meta value

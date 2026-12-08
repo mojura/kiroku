@@ -5,8 +5,6 @@ import (
 	"io"
 	"os"
 	"testing"
-
-	"github.com/edsrzf/mmap-go"
 )
 
 func Test_newMappedMeta(t *testing.T) {
@@ -241,7 +239,7 @@ func Test_mappedMeta_Close(t *testing.T) {
 			}
 
 			if tt.fields.alreadyUnmapped {
-				_ = m.mm.Unmap()
+				_ = unmapRegion(m.mm)
 				m.mm = []byte{}
 			}
 
@@ -359,7 +357,7 @@ func Test_mappedMeta_mapMeta(t *testing.T) {
 					mapRegion = oldMapRegion
 				}()
 
-				mapRegion = func(f *os.File, length int, prot int, flags int, offset int64) (mmap.MMap, error) {
+				mapRegion = func(f *os.File, length int) ([]byte, error) {
 					return nil, io.EOF
 				}
 			}
