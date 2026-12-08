@@ -1,13 +1,13 @@
 package kiroku
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"sync"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/enkodo"
 )
 
@@ -62,7 +62,7 @@ func (w *Writer) Write(value Block) (err error) {
 	defer w.mux.Unlock()
 
 	if w.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	if err = w.w.Encode(value); err != nil {
@@ -79,19 +79,23 @@ func (w *Writer) Close() (err error) {
 	defer w.mux.Unlock()
 
 	if w.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	w.closed = true
 
-	var errs errors.ErrorList
+	var (
+		encErr  error
+		fileErr error
+	)
+
 	if w.w != nil {
-		errs.Push(w.w.Close())
+		encErr = w.w.Close()
 	}
 
 	if w.f != nil {
-		errs.Push(w.f.Close())
+		fileErr = w.f.Close()
 	}
 
-	return errs.Err()
+	return errors.Join(encErr, fileErr)
 }

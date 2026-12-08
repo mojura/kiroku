@@ -1,13 +1,11 @@
 package kiroku
 
 import (
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"sync"
-
-	"github.com/gdbu/errors"
 )
 
 func newMappedMeta(opts Options) (mm *mappedMeta, err error) {
@@ -19,7 +17,7 @@ func newMappedMeta(opts Options) (mm *mappedMeta, err error) {
 	}
 
 	if err = m.mapMeta(); err != nil {
-		return nil, stderrors.Join(err, m.f.Close())
+		return nil, errors.Join(err, m.f.Close())
 	}
 
 	return &m, nil
@@ -86,7 +84,7 @@ func (m *mappedMeta) Close() (err error) {
 	m.mux.Lock()
 	defer m.mux.Unlock()
 	if m.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	m.closed = true
