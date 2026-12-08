@@ -19,6 +19,7 @@ func newMappedMeta(opts Options) (mm *mappedMeta, err error) {
 	}
 
 	if err = m.mapMeta(); err != nil {
+		_ = m.f.Close()
 		return
 	}
 
@@ -93,11 +94,9 @@ func (m *mappedMeta) Close() (err error) {
 
 	m.closed = true
 
-	if err = m.unmapMeta(); err != nil {
-		return
-	}
-
-	return m.f.Close()
+	unmapErr := m.unmapMeta()
+	closeErr := m.f.Close()
+	return handleTwoErrors(unmapErr, closeErr)
 }
 
 func (m *mappedMeta) mapMeta() (err error) {

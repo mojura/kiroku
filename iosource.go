@@ -104,7 +104,8 @@ func (i *IOSource) GetNext(ctx context.Context, prefix, lastFilename string) (fi
 		return errBreak
 	}
 
-	if err = filepath.Walk(i.dir, wfn); err == errBreak {
+	dir := path.Join(i.dir, prefix)
+	if err = filepath.Walk(dir, wfn); err == errBreak {
 		return filename, nil
 	}
 
@@ -112,6 +113,10 @@ func (i *IOSource) GetNext(ctx context.Context, prefix, lastFilename string) (fi
 }
 
 func (i *IOSource) GetNextList(ctx context.Context, prefix, lastFilename string, maxKeys int64) (filenames []string, err error) {
+	if maxKeys <= 0 {
+		return nil, io.EOF
+	}
+
 	wfn := func(walkingFile string, info os.FileInfo, ierr error) (err error) {
 		if ierr != nil {
 			return
@@ -140,17 +145,12 @@ func (i *IOSource) GetNextList(ctx context.Context, prefix, lastFilename string,
 	}
 
 	dir := path.Join(i.dir, prefix)
-	err = filepath.Walk(dir, wfn)
-	switch {
-	case len(filenames) == 0:
+	_ = filepath.Walk(dir, wfn)
+	if len(filenames) == 0 {
 		return nil, io.EOF
-	case err == nil || err == errBreak:
-		return filenames, nil
-	case len(filenames) == 0:
-		return nil, io.EOF
-	default:
-		return nil, err
 	}
+
+	return filenames, nil
 }
 
 func (i *IOSource) GetInfo(ctx context.Context, prefix, filename string) (info Info, err error) {

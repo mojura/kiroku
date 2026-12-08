@@ -20,7 +20,7 @@ func (n *NOOP) Import(ctx context.Context, prefix, filename string, w io.Writer)
 }
 
 func (n *NOOP) Get(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
-	return n.Import(ctx, filename, prefix, nil)
+	return n.Import(ctx, prefix, filename, nil)
 }
 
 func (n *NOOP) GetNext(ctx context.Context, prefix, lastFilename string) (filename string, err error) {
