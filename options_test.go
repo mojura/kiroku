@@ -1,6 +1,7 @@
 package kiroku
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -38,6 +39,14 @@ func TestOptions_validate(t *testing.T) {
 			t.Fatalf("invalid error, expected <%v> and received <%v>", tc.want, err)
 		}
 	}
+
+	t.Run("missing both directory and name", func(t *testing.T) {
+		var o Options
+		err := o.Validate()
+		if !errors.Is(err, ErrEmptyDirectory) || !errors.Is(err, ErrEmptyName) {
+			t.Fatalf("expected both ErrEmptyDirectory and ErrEmptyName, got <%v>", err)
+		}
+	})
 }
 
 func TestOptions_FullName(t *testing.T) {

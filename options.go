@@ -1,17 +1,16 @@
 package kiroku
 
 import (
+	"errors"
 	"fmt"
 	"time"
-
-	"github.com/gdbu/errors"
 )
 
-const (
+var (
 	// ErrEmptyDirectory is returned when a directory is empty
-	ErrEmptyDirectory = errors.Error("invalid directory, cannot be empty")
+	ErrEmptyDirectory = errors.New("invalid directory, cannot be empty")
 	// ErrEmptyName is returned when a name is empty
-	ErrEmptyName = errors.Error("invalid name, cannot be empty")
+	ErrEmptyName = errors.New("invalid name, cannot be empty")
 )
 
 const (
@@ -71,17 +70,21 @@ type Options struct {
 
 // Validate verifies required option fields and populates defaults for unset values.
 func (o *Options) Validate() (err error) {
-	var errs errors.ErrorList
+	var errs []error
 	if len(o.Dir) == 0 {
-		errs.Push(ErrEmptyDirectory)
+		errs = append(errs, ErrEmptyDirectory)
 	}
 
 	if len(o.Name) == 0 {
-		errs.Push(ErrEmptyName)
+		errs = append(errs, ErrEmptyName)
 	}
 
 	o.fill()
-	return errs.Err()
+	if len(errs) == 1 {
+		return errs[0]
+	}
+
+	return errors.Join(errs...)
 }
 
 // FullName returns the namespaced name when Namespace is set, or Name otherwise.

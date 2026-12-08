@@ -3,6 +3,7 @@ package kiroku
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,21 +12,19 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
-
-	"github.com/gdbu/errors"
 )
 
-const (
+var (
 	// ErrConsumerNilSource is returned when a mirror is initialized with a nil source
-	ErrConsumerNilSource = errors.Error("mirrors cannot have a nil source")
+	ErrConsumerNilSource = errors.New("mirrors cannot have a nil source")
 	// ErrConsumerTransaction is returned when a mirror attempts a transaction
-	ErrConsumerTransaction = errors.Error("mirrors cannot perform transactions")
+	ErrConsumerTransaction = errors.New("mirrors cannot perform transactions")
 	// ErrConsumerSnapshot is returned when a mirror attempts to snapshot
-	ErrConsumerSnapshot = errors.Error("mirrors cannot perform snapshots")
+	ErrConsumerSnapshot = errors.New("mirrors cannot perform snapshots")
 	// ErrQueueFull is returned when the queue is full
-	ErrQueueFull = errors.Error("cannot download more, queue full")
+	ErrQueueFull = errors.New("cannot download more, queue full")
 	// ErrEmptyList is returned when a list is empty
-	ErrEmptyList = errors.Error("list is empty, please retrieve a new list")
+	ErrEmptyList = errors.New("list is empty, please retrieve a new list")
 )
 
 // NewConsumer will initialize a new Consumer instance
@@ -156,7 +155,7 @@ type Consumer struct {
 // Meta returns a copy of the current Meta.
 func (c *Consumer) Meta() (meta Meta, err error) {
 	if isClosed(c.ctx) {
-		return meta, errors.ErrIsClosed
+		return meta, ErrIsClosed
 	}
 
 	return c.m.Get(), nil
@@ -168,7 +167,7 @@ func (c *Consumer) Close() (err error) {
 		c.swg.Wait()
 		c.w.waitToComplete()
 		_ = c.m.Close()
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	c.close()

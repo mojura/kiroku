@@ -2,12 +2,11 @@ package kiroku
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"testing"
 	"time"
-
-	"github.com/gdbu/errors"
 )
 
 func Test_sleep(t *testing.T) {
@@ -67,22 +66,22 @@ func Test_handleTwoErrors(t *testing.T) {
 		{
 			name: "both",
 			args: args{
-				a: errors.Error("one"),
-				b: errors.Error("one"),
+				a: errors.New("one"),
+				b: errors.New("one"),
 			},
 			wantErr: true,
 		},
 		{
 			name: "a",
 			args: args{
-				a: errors.Error("one"),
+				a: errors.New("one"),
 			},
 			wantErr: true,
 		},
 		{
 			name: "b",
 			args: args{
-				b: errors.Error("one"),
+				b: errors.New("one"),
 			},
 			wantErr: true,
 		},

@@ -2,6 +2,7 @@ package kiroku
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -9,11 +10,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gdbu/errors"
 )
 
-const errBreak = errors.Error("break")
+var errBreak = errors.New("break")
 
 // NewProducer initializes a new Producer instance with a background context.
 func NewProducer(o Options, src Source) (kp *Producer, err error) {
@@ -74,7 +73,7 @@ func (p *Producer) Transaction(fn TransactionFn) (err error) {
 	defer p.mux.Unlock()
 	// Check to see if Producer is closed
 	if isClosed(p.ctx) {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	txnFn := func(w *Writer) (err error) {
@@ -94,7 +93,7 @@ func (p *Producer) Snapshot(fn func(*Snapshot) error) (err error) {
 
 	// Check to see if Producer is closed
 	if isClosed(p.ctx) {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	txnFn := func(w *Writer) (err error) {
@@ -123,7 +122,7 @@ func (p *Producer) BatchBlock(value []byte) (err error) {
 // Meta returns a copy of the current Meta.
 func (p *Producer) Meta() (meta Meta, err error) {
 	if isClosed(p.ctx) {
-		return meta, errors.ErrIsClosed
+		return meta, ErrIsClosed
 	}
 
 	return p.m.Get(), nil
@@ -139,7 +138,7 @@ func (p *Producer) Close() (err error) {
 		// Wait for jobs to finish
 		p.w.waitToComplete()
 		_ = p.m.Close()
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	// Cancel the context
@@ -148,14 +147,13 @@ func (p *Producer) Close() (err error) {
 	// Wait for jobs to finish
 	p.w.waitToComplete()
 
-	var errs errors.ErrorList
+	var processErr error
 	if !p.opts.AvoidExportOnClose {
 		// Options do not request avoiding merge on close, process remaining merged chunks
-		errs.Push(p.w.processAll())
+		processErr = p.w.processAll()
 	}
 
-	errs.Push(p.m.Close())
-	return errs.Err()
+	return errors.Join(processErr, p.m.Close())
 }
 
 func (p *Producer) rename(f Filename, t Type) (err error) {

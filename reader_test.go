@@ -2,13 +2,13 @@ package kiroku
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/enkodo"
 )
 
@@ -113,7 +113,7 @@ func TestReader_ForEach(t *testing.T) {
 			},
 			args: args{
 				fn: func(b Block) (err error) {
-					return errors.ErrIsClosed
+					return ErrIsClosed
 				},
 			},
 			wantErr: true,
@@ -147,7 +147,7 @@ func TestReader_ForEach(t *testing.T) {
 			},
 			args: args{
 				fn: func(b Block) (err error) {
-					return errors.ErrIsClosed
+					return ErrIsClosed
 				},
 			},
 			wantErr: true,
@@ -243,7 +243,7 @@ func TestReader_Copy(t *testing.T) {
 			},
 			args: args{
 				fn: func(b Block) (err error) {
-					return errors.ErrIsClosed
+					return ErrIsClosed
 				},
 			},
 			wantErr: true,
