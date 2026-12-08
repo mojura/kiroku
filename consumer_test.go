@@ -2,6 +2,7 @@ package kiroku
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/gdbu/errors"
 )
 
 func TestNewConsumer(t *testing.T) {
@@ -222,7 +221,7 @@ func TestNewOneShotConsumer(t *testing.T) {
 					func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
 					func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
-						return errors.ErrIsClosed
+						return ErrIsClosed
 					},
 					func() getNextFn {
 						var count int
@@ -659,7 +658,7 @@ func TestConsumer_getLatestSnapshot(t *testing.T) {
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
 						return fn(&mockReader{
 							fn: func(bs []byte) (n int, err error) {
-								return 0, errors.Error("no")
+								return 0, errors.New("no")
 							},
 						})
 					},
@@ -1103,7 +1102,7 @@ func TestConsumer_download(t *testing.T) {
 				src: newMockSource(
 					func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
 					func(ctx context.Context, prefix, filename string, w io.Writer) error {
-						return errors.Error("import fail")
+						return errors.New("import fail")
 					},
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
 					func(ctx context.Context, prefix, lastFilename string) (filename string, err error) { return "", nil },
@@ -1202,7 +1201,7 @@ func TestConsumer_download(t *testing.T) {
 				ofc := createFile
 				defer func() { createFile = ofc }()
 				createFile = func(filename string) (f *os.File, err error) {
-					err = errors.Error("no")
+					err = errors.New("no")
 					return
 				}
 			}
@@ -1212,7 +1211,7 @@ func TestConsumer_download(t *testing.T) {
 				defer func() { renameFile = ofr }()
 
 				renameFile = func(oldFilename, newFilename string) (err error) {
-					err = errors.Error("no")
+					err = errors.New("no")
 					return
 				}
 			}
@@ -1302,10 +1301,10 @@ func TestConsumer_getNext(t *testing.T) {
 					func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
 					func(ctx context.Context, prefix, lastFilename string) (filename string, err error) {
-						return "", errors.Error("nope")
+						return "", errors.New("nope")
 					},
 					func(ctx context.Context, prefix, lastFilename string, maxKeys int64) (filenames []string, err error) {
-						return []string{}, errors.Error("nope")
+						return []string{}, errors.New("nope")
 					},
 					func(ctx context.Context, prefix, filename string) (Info, error) {
 						return Info{}, io.EOF
@@ -1321,9 +1320,9 @@ func TestConsumer_getNext(t *testing.T) {
 				opts: MakeOptions("./testing", "test"),
 				src: newMockSource(
 					func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) {
-						return filename, errors.Error("nope")
+						return filename, errors.New("nope")
 					},
-					func(ctx context.Context, prefix, filename string, w io.Writer) error { return errors.Error("nope") },
+					func(ctx context.Context, prefix, filename string, w io.Writer) error { return errors.New("nope") },
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
 					func(ctx context.Context, prefix, lastFilename string) (filename string, err error) {
 						return "test.12345.chunk.kir", nil
@@ -1408,7 +1407,7 @@ func TestConsumer_scan(t *testing.T) {
 								return "test.12345.chunk.kir", nil
 							}
 
-							return "", errors.ErrIsClosed
+							return "", ErrIsClosed
 						}
 					}(),
 					func() getNextListFn {
@@ -1419,7 +1418,7 @@ func TestConsumer_scan(t *testing.T) {
 								return []string{filename}, nil
 							}
 
-							return nil, errors.ErrIsClosed
+							return nil, ErrIsClosed
 						}
 					}(),
 					func(ctx context.Context, prefix, filename string) (Info, error) {
@@ -1446,7 +1445,7 @@ func TestConsumer_scan(t *testing.T) {
 					func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
 					func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
 					func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
-						return errors.ErrIsClosed
+						return ErrIsClosed
 					},
 					func() getNextFn {
 						var count int
@@ -1456,7 +1455,7 @@ func TestConsumer_scan(t *testing.T) {
 								return "test.12345.chunk.kir", nil
 							}
 
-							return "", errors.ErrIsClosed
+							return "", ErrIsClosed
 						}
 					}(),
 					func() getNextListFn {
@@ -1467,7 +1466,7 @@ func TestConsumer_scan(t *testing.T) {
 								return []string{filename}, nil
 							}
 
-							return nil, errors.ErrIsClosed
+							return nil, ErrIsClosed
 						}
 					}(),
 					func(ctx context.Context, prefix, filename string) (Info, error) {
@@ -1805,7 +1804,7 @@ func TestNewConsumerWithContext_SnapshotError(t *testing.T) {
 		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
 		func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
 		func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
-			return errors.Error("snapshot fetch failed")
+			return errors.New("snapshot fetch failed")
 		},
 		func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
 		func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
@@ -1882,7 +1881,7 @@ func TestNewConsumer_ResumeAndRangeStart(t *testing.T) {
 func TestConsumer_Close_ProcessErrorClosesMeta(t *testing.T) {
 	dir := t.TempDir()
 	opts := MakeOptions(dir, "test")
-	processErr := errors.Error("processing failed")
+	processErr := errors.New("processing failed")
 
 	c, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error {
 		return processErr
@@ -1914,7 +1913,7 @@ func TestConsumer_Close_ProcessErrorClosesMeta(t *testing.T) {
 	}
 
 	// Verify mappedMeta was still closed despite processAll error
-	if metaErr := c.m.Close(); metaErr != errors.ErrIsClosed {
+	if metaErr := c.m.Close(); metaErr != ErrIsClosed {
 		t.Fatalf("expected mappedMeta to already be closed (ErrIsClosed), got %v", metaErr)
 	}
 }
@@ -1963,7 +1962,7 @@ func TestConsumer_scan_Branches(t *testing.T) {
 			switch call {
 			case 1:
 				// 1st call: transient error -> hits default:, sets hasError=true, sleeps ErrorDelay
-				return nil, errors.Error("transient error")
+				return nil, errors.New("transient error")
 			case 2:
 				// 2nd call: empty slice -> ErrEmptyList -> hits case ErrEmptyList:, triggers OnResume, retries!
 				return []string{}, nil
@@ -2146,7 +2145,7 @@ func TestConsumer_downloadTemp_CleansUpOnImportError(t *testing.T) {
 	src := newMockSource(
 		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
 		func(ctx context.Context, prefix, filename string, w io.Writer) error {
-			return errors.Error("import failed")
+			return errors.New("import failed")
 		},
 		func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
 		func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
