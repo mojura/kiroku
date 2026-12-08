@@ -1,6 +1,7 @@
 package kiroku
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -1095,4 +1096,92 @@ func TestProducer_transactionCleanupOnFailure(t *testing.T) {
 			t.Fatalf("expected temp file %s to be removed after close error, statErr=%v", tempPath, statErr)
 		}
 	})
+}
+
+func TestProducer_SnapshotUsesReturnedFilename(t *testing.T) {
+	var (
+		sourceDir   = t.TempDir()
+		producerDir = t.TempDir()
+		consumerDir = t.TempDir()
+		wantPayload = []byte("snapshot payload")
+		wantName    = makeFilename("test", 999999, TypeSnapshot).String()
+	)
+
+	ioSrc, err := NewIOSource(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a source-proxy that assigns its own timestamp on Export.
+	proxySrc := newMockSource(
+		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) {
+			switch prefix {
+			case "test":
+				return ioSrc.Export(ctx, prefix, wantName, r)
+			default:
+				return ioSrc.Export(ctx, prefix, filename, r)
+			}
+		},
+		ioSrc.Import,
+		ioSrc.Get,
+		ioSrc.GetNext,
+		ioSrc.GetNextList,
+		ioSrc.GetInfo,
+	)
+
+	var p *Producer
+	if p, err = NewProducer(MakeOptions(producerDir, "test"), proxySrc); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = p.Snapshot(func(ss *Snapshot) error {
+		return ss.Write(wantPayload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = p.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotLatest string
+	if err = ioSrc.Get(context.Background(), "_latestSnapshots", "test.txt", func(r io.Reader) error {
+		bs, readErr := io.ReadAll(r)
+		if readErr != nil {
+			return readErr
+		}
+
+		gotLatest = string(bs)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if gotLatest != wantName {
+		t.Fatalf("_latestSnapshots/test.txt = %q, want %q", gotLatest, wantName)
+	}
+
+	var (
+		gotType    Type
+		gotPayload []byte
+	)
+
+	err = NewOneShotConsumer(MakeOptions(consumerDir, "test"), proxySrc, func(tp Type, r *Reader) error {
+		gotType = tp
+		return r.ForEach(0, func(b Block) error {
+			gotPayload = append(gotPayload, b...)
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if gotType != TypeSnapshot {
+		t.Fatalf("consumed type = %v, want %v", gotType, TypeSnapshot)
+	}
+
+	if !bytes.Equal(gotPayload, wantPayload) {
+		t.Fatalf("consumed payload = %q, want %q", gotPayload, wantPayload)
+	}
 }
