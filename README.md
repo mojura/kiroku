@@ -1,9 +1,13 @@
-# Kiroku
+# Kiroku &emsp; [![GoDoc][GoDoc Badge]][GoDoc URL] [![Coverage][Coverage Badge]][Coverage URL] [![CI][CI Badge]][CI URL]
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/mojura/kiroku.svg)](https://pkg.go.dev/github.com/mojura/kiroku)
-[![CI](https://github.com/mojura/kiroku/actions/workflows/ci.yml/badge.svg)](https://github.com/mojura/kiroku/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/mojura/kiroku)](https://goreportcard.com/report/github.com/mojura/kiroku)
-[![codecov](https://codecov.io/gh/mojura/kiroku/graph/badge.svg)](https://codecov.io/gh/mojura/kiroku)
+[GoDoc Badge]: https://pkg.go.dev/badge/github.com/mojura/kiroku
+[GoDoc URL]: https://pkg.go.dev/github.com/mojura/kiroku
+[Coverage Badge]: https://codecov.io/gh/mojura/kiroku/branch/main/graph/badge.svg
+[Coverage URL]: https://codecov.io/gh/mojura/kiroku
+[CI Badge]: https://github.com/mojura/kiroku/actions/workflows/ci.yml/badge.svg
+[CI URL]: https://github.com/mojura/kiroku/actions/workflows/ci.yml
+
+![Kiroku billboard](billboard.webp)
 
 Kiroku is a general-purpose historical record system built on append-only data blocks. It was created as the action persistence layer for [Mojura](https://github.com/mojura/mojura), supporting durable transaction chunks, full snapshots, and pluggable storage sources for producing and consuming history streams.
 
