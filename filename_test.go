@@ -69,6 +69,38 @@ func Test_ParseFilename(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "invalid extension",
+			args: args{
+				filename: "test.12345.snapshot.txt",
+			},
+			wantParsed: Filename{
+				Name:      "test",
+				CreatedAt: 12345,
+				Filetype:  TypeSnapshot,
+			},
+			wantErr: true,
+		},
+		{
+			name: "too many parts",
+			args: args{
+				filename: "test.extra.12345.snapshot.kir",
+			},
+			wantParsed: Filename{},
+			wantErr:    true,
+		},
+		{
+			name: "chunk type",
+			args: args{
+				filename: "test.67890.chunk.kir",
+			},
+			wantParsed: Filename{
+				Name:      "test",
+				CreatedAt: 67890,
+				Filetype:  TypeChunk,
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
