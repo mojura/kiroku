@@ -6,42 +6,43 @@ import (
 )
 
 const (
+	// TypeInvalid represents an unrecognized or unset file type.
 	TypeInvalid Type = iota
+	// TypeChunk represents an incremental chunk file.
 	TypeChunk
+	// TypeSnapshot represents a full snapshot file.
 	TypeSnapshot
+	// TypeTemporary represents a temporary file.
 	TypeTemporary
 )
 
 func parseType(str string) (t Type, err error) {
 	switch str {
 	case "chunk":
-		t = TypeChunk
+		return TypeChunk, nil
 	case "snapshot":
-		t = TypeSnapshot
+		return TypeSnapshot, nil
 	case "tmp":
-		t = TypeTemporary
+		return TypeTemporary, nil
 	default:
-		err = fmt.Errorf("type of <%s> is not supported", str)
+		return TypeInvalid, fmt.Errorf("type of <%s> is not supported", str)
 	}
-
-	return
 }
 
+// Type identifies the kind of Kiroku file.
 type Type uint8
 
+// Validate reports whether the Type is a supported file type.
 func (t Type) Validate() (err error) {
 	switch t {
-	case TypeChunk:
-	case TypeSnapshot:
-	case TypeTemporary:
-
+	case TypeChunk, TypeSnapshot, TypeTemporary:
+		return nil
 	default:
 		return fmt.Errorf("invalid filetype, <%s> is not supported", t)
 	}
-
-	return
 }
 
+// String returns the string representation of the Type.
 func (t Type) String() (out string) {
 	switch t {
 	case TypeChunk:
@@ -50,27 +51,28 @@ func (t Type) String() (out string) {
 		return "snapshot"
 	case TypeTemporary:
 		return "tmp"
-
 	default:
 		return "INVALID"
 	}
 }
 
+// MarshalJSON encodes the Type as its JSON string representation.
 func (t Type) MarshalJSON() (bs []byte, err error) {
 	return json.Marshal(t.String())
 }
 
+// UnmarshalJSON decodes the Type from its JSON string representation.
 func (t *Type) UnmarshalJSON(bs []byte) (err error) {
 	var str string
 	if err = json.Unmarshal(bs, &str); err != nil {
-		return
+		return fmt.Errorf("unmarshal type: %w", err)
 	}
 
 	var val Type
 	if val, err = parseType(str); err != nil {
-		return
+		return err
 	}
 
 	*t = val
-	return
+	return nil
 }

@@ -1,4 +1,4 @@
 package kiroku
 
-// Processor will process chunks
+// Processor handles reading chunks from a Reader.
 type Processor func(*Reader) error

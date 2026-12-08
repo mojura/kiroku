@@ -5,7 +5,7 @@ import (
 	"io"
 )
 
-// Source is used for importing
+// Source defines the remote storage backend used for exporting and importing Kiroku files.
 type Source interface {
 	Export(ctx context.Context, prefix, filename string, r io.Reader) (newFilename string, err error)
 	Import(ctx context.Context, prefix, filename string, w io.Writer) error
