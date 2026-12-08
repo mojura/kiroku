@@ -34,6 +34,10 @@ func NewProducerWithContext(ctx context.Context, o Options, src Source) (kp *Pro
 	p.opts = o
 	// Set directory as a cleaned version of the provided directory
 	p.opts.Dir = filepath.Clean(p.opts.Dir)
+	if p.m, err = newMappedMeta(p.opts); err != nil {
+		return
+	}
+
 	// Initialize cancel context with the provided context as the parent
 	p.ctx, p.cancelFn = context.WithCancel(ctx)
 	// Set exporter
@@ -42,11 +46,7 @@ func NewProducerWithContext(ctx context.Context, o Options, src Source) (kp *Pro
 	// Set source state
 	p.hasSource = !isNilSource(src)
 
-	if p.m, err = newMappedMeta(o); err != nil {
-		return
-	}
-
-	p.w = newWatcher(p.ctx, o, p.exportAndRemove, TypeChunk, TypeSnapshot)
+	p.w = newWatcher(p.ctx, p.opts, p.exportAndRemove, TypeChunk, TypeSnapshot)
 	p.b = newBatcher(p.opts.BatchDuration, p.Transaction)
 	kp = &p
 	return
@@ -144,6 +144,7 @@ func (p *Producer) Close() (err error) {
 	if isClosed(p.ctx) {
 		// Wait for jobs to finish
 		p.w.waitToComplete()
+		_ = p.m.Close()
 		return errors.ErrIsClosed
 	}
 
@@ -159,6 +160,7 @@ func (p *Producer) Close() (err error) {
 		errs.Push(p.w.processAll())
 	}
 
+	errs.Push(p.m.Close())
 	return errs.Err()
 }
 
@@ -254,7 +256,7 @@ func (p *Producer) transaction(t Type, fn func(*Writer) error) (err error) {
 	// Call provided function
 
 	err = fn(w)
-	_ = w.Close()
+	err = handleTwoErrors(err, w.Close())
 	if err != nil || w.blockCount == 0 {
 		_ = os.Remove(w.filepath)
 		return
@@ -262,6 +264,7 @@ func (p *Producer) transaction(t Type, fn func(*Writer) error) (err error) {
 
 	// Rename to chunk with
 	if err = p.rename(w.filename, t); err != nil {
+		_ = os.Remove(w.filepath)
 		return
 	}
 

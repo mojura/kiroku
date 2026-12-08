@@ -1736,11 +1736,7 @@ func TestConsumer_isWithinCapcity(t *testing.T) {
 				queueLength: tt.fields.queueLength,
 			}
 
-			gotOk, err := c.isWithinCapcity()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("Consumer.isWithinCapcity() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
+			gotOk := c.isWithinCapcity()
 			if gotOk != tt.wantOk {
 				t.Errorf("Consumer.isWithinCapcity() = %v, want %v", gotOk, tt.wantOk)
 			}
@@ -1764,10 +1760,7 @@ func TestConsumer_isWithinCapcity_concurrent(t *testing.T) {
 	for range scans {
 		wg.Go(func() {
 			for range checks {
-				if _, err := c.isWithinCapcity(); err != nil {
-					t.Error(err)
-					return
-				}
+				_ = c.isWithinCapcity()
 			}
 		})
 	}
@@ -1775,5 +1768,407 @@ func TestConsumer_isWithinCapcity_concurrent(t *testing.T) {
 
 	if c.queueLength != scans*checks {
 		t.Fatalf("%d concurrent capacity checks counted <%d>", scans*checks, c.queueLength)
+	}
+}
+
+func TestConsumer_isWithinCapcity_AtLimitAndDebugging(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"foo.1.chunk.kir", "foo.2.chunk.kir"} {
+		if err := os.WriteFile(path.Join(dir, name), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	opts := MakeOptions(dir, "foo")
+	opts.ConsumerFileLimit = 2
+	opts.Debugging = true
+
+	c := &Consumer{
+		opts:        opts,
+		queueLength: 2,
+	}
+
+	if ok := c.isWithinCapcity(); ok {
+		t.Fatalf("expected isWithinCapcity() = false when at file limit, got true")
+	}
+}
+
+func TestNewConsumerWithContext_SnapshotError(t *testing.T) {
+	dir := t.TempDir()
+	var onErrCalled atomic.Bool
+	opts := MakeOptions(dir, "test")
+	opts.OnError = func(err error) {
+		onErrCalled.Store(true)
+	}
+
+	src := newMockSource(
+		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
+		func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
+		func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
+			return errors.Error("snapshot fetch failed")
+		},
+		func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
+		func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
+			return nil, io.EOF
+		},
+		func(ctx context.Context, prefix, filename string) (Info, error) { return Info{}, io.EOF },
+	)
+
+	c, err := NewConsumerWithContext(context.Background(), opts, src, func(Type, *Reader) error { return nil })
+	if err == nil {
+		_ = c.Close()
+		t.Fatal("expected error from NewConsumerWithContext when snapshot fetch fails, got nil")
+	}
+	if c != nil {
+		t.Fatalf("expected nil consumer on error, got %v", c)
+	}
+	if !onErrCalled.Load() {
+		t.Fatal("expected OnError to be called on snapshot error")
+	}
+}
+
+func TestNewConsumer_ResumeAndRangeStart(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOptions(dir, "test")
+
+	// Seed persisted mappedMeta with LastDownloadedTimestamp > 0
+	mm, err := newMappedMeta(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mm.SetDownloaded(5000, TypeChunk)
+	if err = mm.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Opening consumer without RangeStart restores LastProcessed from LastDownloaded
+	c1, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta1, err := c1.Meta()
+	if err != nil {
+		_ = c1.Close()
+		t.Fatal(err)
+	}
+	if err = c1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if meta1.LastProcessedTimestamp != 5000 || meta1.LastProcessedType != TypeChunk {
+		t.Fatalf("expected restored (5000, chunk), got (%d, %v)", meta1.LastProcessedTimestamp, meta1.LastProcessedType)
+	}
+
+	// Opening consumer with RangeStart > LastProcessed advances LastProcessedTimestamp
+	rangeStart := time.Unix(0, 10000)
+	opts.RangeStart = rangeStart
+	c2, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta2, err := c2.Meta()
+	if err != nil {
+		_ = c2.Close()
+		t.Fatal(err)
+	}
+	if err = c2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wantTS := rangeStart.UnixNano() - 1
+	if meta2.LastProcessedTimestamp != wantTS {
+		t.Fatalf("expected LastProcessedTimestamp = %d, got %d", wantTS, meta2.LastProcessedTimestamp)
+	}
+}
+
+func TestConsumer_Close_ProcessErrorClosesMeta(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOptions(dir, "test")
+	processErr := errors.Error("processing failed")
+
+	c, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error {
+		return processErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a chunk file so c.w.processAll() invokes onUpdate and fails
+	fn := makeFilename("test", 12345, TypeChunk)
+	w, err := newWriter(dir, fn)
+	if err != nil {
+		_ = c.Close()
+		t.Fatal(err)
+	}
+	if err = w.Write(Block("payload")); err != nil {
+		_ = w.Close()
+		_ = c.Close()
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		_ = c.Close()
+		t.Fatal(err)
+	}
+
+	err = c.Close()
+	if err == nil || !strings.Contains(err.Error(), processErr.Error()) {
+		t.Fatalf("expected Close() to return process error containing %q, got %v", processErr, err)
+	}
+
+	// Verify mappedMeta was still closed despite processAll error
+	if metaErr := c.m.Close(); metaErr != errors.ErrIsClosed {
+		t.Fatalf("expected mappedMeta to already be closed (ErrIsClosed), got %v", metaErr)
+	}
+}
+
+func TestConsumer_scan_Branches(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		errCount    atomic.Int32
+		resumeCount atomic.Int32
+		listCalls   atomic.Int32
+		resumedCh   = make(chan struct{}, 1)
+	)
+
+	opts := MakeOptions(dir, "test")
+	opts.Debugging = true
+	opts.ConsumerFileLimit = 1
+	opts.EndOfResultsDelay = time.Millisecond
+	opts.ErrorDelay = time.Millisecond
+	opts.OnError = func(err error) {
+		errCount.Add(1)
+	}
+	opts.OnResume = func() {
+		resumeCount.Add(1)
+		select {
+		case resumedCh <- struct{}{}:
+		default:
+		}
+	}
+
+	// Create one existing file so queueLength >= ConsumerFileLimit triggers ErrQueueFull when set
+	blockingFile := path.Join(dir, "test.99999.chunk.kir")
+
+	var c *Consumer
+	src := newMockSource(
+		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
+		func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
+		func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error {
+			return os.ErrNotExist
+		},
+		func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
+		func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
+			call := listCalls.Add(1)
+			switch call {
+			case 1:
+				// 1st call: transient error -> hits default:, sets hasError=true, sleeps ErrorDelay
+				return nil, errors.Error("transient error")
+			case 2:
+				// 2nd call: empty slice -> ErrEmptyList -> hits case ErrEmptyList:, triggers OnResume, retries!
+				return []string{}, nil
+			case 3:
+				// 3rd call: return EOF -> hits case io.EOF: (with endOnEOF=false), sleeps EndOfResultsDelay
+				// Also seed queue full state for next iteration
+				_ = os.WriteFile(blockingFile, nil, 0644)
+				c.mux.Lock()
+				c.queueLength = 1
+				c.mux.Unlock()
+				return nil, io.EOF
+			default:
+				cancel()
+				return nil, io.EOF
+			}
+		},
+		func(ctx context.Context, prefix, filename string) (Info, error) { return Info{}, io.EOF },
+	)
+
+	var err error
+	c, err = newConsumer(ctx, opts, src, func(Type, *Reader) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reset queueLength so calls 1-3 are within capacity; after call 3, ErrQueueFull fires once
+	c.mux.Lock()
+	c.queueLength = 0
+	c.mux.Unlock()
+
+	// Remove blockingFile shortly after so scan can proceed past ErrQueueFull to cancel
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		_ = os.Remove(blockingFile)
+	}()
+
+	c.swg.Add(1)
+	c.scan(false)
+	_ = c.Close()
+
+	// Wait briefly for async OnResume goroutine
+	select {
+	case <-resumedCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for OnResume callback")
+	}
+
+	if errCount.Load() < 1 {
+		t.Fatalf("expected OnError to be called at least once, got %d", errCount.Load())
+	}
+	if resumeCount.Load() < 1 {
+		t.Fatalf("expected OnResume to be called at least once, got %d", resumeCount.Load())
+	}
+	if listCalls.Load() < 4 {
+		t.Fatalf("expected scan to retry after ErrEmptyList and reach >=4 list calls, got %d", listCalls.Load())
+	}
+}
+
+func TestConsumer_getNext_EdgeCases(t *testing.T) {
+	t.Run("queue full", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(path.Join(dir, "test.1.chunk.kir"), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+		opts := MakeOptions(dir, "test")
+		opts.ConsumerFileLimit = 1
+		c, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+
+		if err = c.getNext(); err != ErrQueueFull {
+			t.Fatalf("expected ErrQueueFull, got %v", err)
+		}
+	})
+
+	t.Run("invalid filename from source", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := MakeOptions(dir, "test")
+		src := newMockSource(
+			func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
+			func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
+			func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
+			func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
+			func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
+				return []string{"not-a-valid-filename"}, nil
+			},
+			func(ctx context.Context, prefix, filename string) (Info, error) { return Info{}, io.EOF },
+		)
+		c, err := newConsumer(context.Background(), opts, src, func(Type, *Reader) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+
+		if err = c.getNext(); err == nil {
+			t.Fatal("expected error for invalid filename, got nil")
+		}
+	})
+
+	t.Run("range end filtering", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := MakeOptions(dir, "test")
+		opts.RangeEnd = time.Unix(0, 2000)
+
+		src := newMockSource(
+			func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
+			func(ctx context.Context, prefix, filename string, w io.Writer) error { return nil },
+			func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
+			func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
+			func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
+				return []string{"test.1500.chunk.kir", "test.2500.chunk.kir"}, nil
+			},
+			func(ctx context.Context, prefix, filename string) (Info, error) { return Info{}, io.EOF },
+		)
+		c, err := newConsumer(context.Background(), opts, src, func(Type, *Reader) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+
+		// First file (1500 <= 2000) is within range
+		if err = c.getNext(); err != nil {
+			t.Fatalf("expected first file within RangeEnd to succeed, got %v", err)
+		}
+		// Second file (2500 > 2000) exceeds RangeEnd and returns io.EOF
+		if err = c.getNext(); err != io.EOF {
+			t.Fatalf("expected io.EOF for file beyond RangeEnd, got %v", err)
+		}
+	})
+}
+
+func TestConsumer_shouldDownload_RangeEnd(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOptions(dir, "test")
+	opts.RangeEnd = time.Unix(0, 1000)
+
+	c, err := newConsumer(context.Background(), opts, nil, func(Type, *Reader) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+
+	should, err := c.shouldDownload("test.2000.snapshot.kir")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if should {
+		t.Fatal("expected shouldDownload = false when snapshot CreatedAt > RangeEnd")
+	}
+}
+
+func TestConsumer_getQueueLength_WalkError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission errors")
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(path.Join(dir, "test.1.chunk.kir"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := path.Join(dir, "unreadable")
+	if err := os.Mkdir(unreadable, 0000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(unreadable, 0755) }()
+
+	c := &Consumer{
+		opts: MakeOptions(dir, "test"),
+	}
+
+	if got := c.getQueueLength(); got != 1 {
+		t.Fatalf("expected getQueueLength() = 1 despite unreadable subdir, got %d", got)
+	}
+}
+
+func TestConsumer_downloadTemp_CleansUpOnImportError(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOptions(dir, "test")
+	src := newMockSource(
+		func(ctx context.Context, prefix, filename string, r io.Reader) (string, error) { return filename, nil },
+		func(ctx context.Context, prefix, filename string, w io.Writer) error {
+			return errors.Error("import failed")
+		},
+		func(ctx context.Context, prefix, filename string, fn func(io.Reader) error) error { return nil },
+		func(ctx context.Context, prefix, lastFilename string) (string, error) { return "", io.EOF },
+		func(ctx context.Context, prefix, lastFilename string, maxKeys int64) ([]string, error) {
+			return nil, io.EOF
+		},
+		func(ctx context.Context, prefix, filename string) (Info, error) { return Info{}, io.EOF },
+	)
+
+	c, err := newConsumer(context.Background(), opts, src, func(Type, *Reader) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+
+	const filename = "test.12345.chunk.kir"
+	if err = c.download(filename); err == nil {
+		t.Fatal("expected error from download when Import fails, got nil")
+	}
+
+	tmpPath := path.Join(dir, "_downloading."+filename)
+	if _, statErr := os.Stat(tmpPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected temp file %s to be removed on Import error, stat err = %v", tmpPath, statErr)
 	}
 }

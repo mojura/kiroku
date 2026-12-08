@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -12,54 +13,39 @@ import (
 )
 
 func TestRead(t *testing.T) {
-	type args struct {
-		filename string
-	}
-
 	type testcase struct {
-		name     string
-		prep     func() error
-		teardown func()
-		args     args
-		wantErr  bool
+		name    string
+		create  bool
+		wantErr bool
 	}
 
 	tests := []testcase{
 		{
-			name: "basic",
-			prep: func() (err error) {
-				_, err = createFile("test.txt")
-				return
-			},
-			teardown: func() {
-				os.Remove("test.txt")
-			},
-			args: args{
-				filename: "./test.txt",
-			},
+			name:    "basic",
+			create:  true,
 			wantErr: false,
 		},
 		{
-			name: "file doesn't exist",
-			prep: func() (err error) {
-				return
-			},
-			teardown: func() {},
-			args: args{
-				filename: "./test.txt",
-			},
+			name:    "file doesn't exist",
+			create:  false,
 			wantErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.prep(); err != nil {
-				t.Fatal(err)
+			filename := filepath.Join(t.TempDir(), "test.txt")
+			if tt.create {
+				f, err := createFile(filename)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
 			}
-			defer tt.teardown()
 
-			if err := Read(tt.args.filename, func(r *Reader) (err error) {
+			if err := Read(filename, func(r *Reader) (err error) {
 				return
 			}); (err != nil) != tt.wantErr {
 				t.Errorf("Read() error = %v, wantErr %v", err, tt.wantErr)

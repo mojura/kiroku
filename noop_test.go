@@ -3,7 +3,9 @@ package kiroku
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -76,7 +78,9 @@ func TestNOOP_Import(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			n := &NOOP{}
 			if err := n.Import(context.Background(), tt.args.prefix, tt.args.filename, tt.args.w); (err != nil) != tt.wantErr {
-				t.Errorf("NOOP.Export() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("NOOP.Import() error = %v, wantErr %v", err, tt.wantErr)
+			} else if tt.wantErr && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("NOOP.Import() error = %v, want %v", err, os.ErrNotExist)
 			}
 		})
 	}
@@ -109,7 +113,9 @@ func TestNOOP_Get(t *testing.T) {
 			if err := n.Get(context.Background(), tt.args.prefix, tt.args.filename, func(r io.Reader) error {
 				return nil
 			}); (err != nil) != tt.wantErr {
-				t.Errorf("NOOP.Export() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("NOOP.Get() error = %v, wantErr %v", err, tt.wantErr)
+			} else if tt.wantErr && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("NOOP.Get() error = %v, want %v", err, os.ErrNotExist)
 			}
 		})
 	}
@@ -141,8 +147,32 @@ func TestNOOP_GetNext(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			n := &NOOP{}
 			if _, err := n.GetNext(context.Background(), tt.args.prefix, tt.args.lastFilename); (err != nil) != tt.wantErr {
-				t.Errorf("NOOP.Export() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("NOOP.GetNext() error = %v, wantErr %v", err, tt.wantErr)
+			} else if tt.wantErr && !errors.Is(err, io.EOF) {
+				t.Errorf("NOOP.GetNext() error = %v, want %v", err, io.EOF)
 			}
 		})
+	}
+}
+
+func TestNOOP_GetNextList(t *testing.T) {
+	n := &NOOP{}
+	got, err := n.GetNextList(context.Background(), "test", "test_000", 10)
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("NOOP.GetNextList() error = %v, want %v", err, io.EOF)
+	}
+	if len(got) != 0 {
+		t.Errorf("NOOP.GetNextList() len = %d, want 0", len(got))
+	}
+}
+
+func TestNOOP_GetInfo(t *testing.T) {
+	n := &NOOP{}
+	got, err := n.GetInfo(context.Background(), "test", "test.1.snapshot.kir")
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("NOOP.GetInfo() error = %v, want %v", err, io.EOF)
+	}
+	if got != (Info{}) {
+		t.Errorf("NOOP.GetInfo() = %+v, want empty Info", got)
 	}
 }

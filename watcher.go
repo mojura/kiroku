@@ -115,17 +115,18 @@ func (w *watcher) getNext() (filename Filename, ok bool, err error) {
 
 		truncated := filepath.Base(iteratingName)
 		// Check to see if current file is a match for the current name and prefix
-		if filename, err = ParseFilename(truncated); err != nil {
-			err = nil
+		parsed, parseErr := ParseFilename(truncated)
+		if parseErr != nil {
 			return
 		}
 
-		if filename.Name != w.opts.FullName() {
+		if parsed.Name != w.opts.FullName() {
 			return
 		}
 
 		for _, t := range w.ts {
-			if filename.Filetype == t {
+			if parsed.Filetype == t {
+				filename = parsed
 				ok = true
 				return errBreak
 			}
@@ -135,10 +136,7 @@ func (w *watcher) getNext() (filename Filename, ok bool, err error) {
 	}
 
 	// Iterate through files within directory
-	if err = walk(w.opts.Dir, fn); err == errBreak {
-		err = nil
-	}
-
+	err = walk(w.opts.Dir, fn)
 	return
 }
 
@@ -152,12 +150,7 @@ func (w *watcher) waitForNext() {
 }
 
 func (w *watcher) sleep(d time.Duration) {
-	select {
-	// Wait for timer duration to complete
-	case <-time.NewTimer(d).C:
-	// Wait for context to be finished
-	case <-w.ctx.Done():
-	}
+	_ = sleep(w.ctx, d)
 }
 
 func (w *watcher) waitToComplete() {

@@ -1,14 +1,14 @@
 package kiroku
 
 import (
-	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func Test_newWriter(t *testing.T) {
 	type args struct {
-		dir      string
+		dir      func(t *testing.T) string
 		filename Filename
 	}
 
@@ -22,7 +22,7 @@ func Test_newWriter(t *testing.T) {
 		{
 			name: "basic",
 			args: args{
-				dir:      "./",
+				dir:      func(t *testing.T) string { return t.TempDir() },
 				filename: makeFilename("foo", time.Now().UnixNano(), TypeTemporary),
 			},
 			wantErr: false,
@@ -30,7 +30,7 @@ func Test_newWriter(t *testing.T) {
 		{
 			name: "error opening file",
 			args: args{
-				dir:      "./does-not-exist",
+				dir:      func(t *testing.T) string { return filepath.Join(t.TempDir(), "does-not-exist") },
 				filename: makeFilename("foo", time.Now().UnixNano(), TypeTemporary),
 			},
 			wantErr: true,
@@ -39,9 +39,9 @@ func Test_newWriter(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w, err := newWriter(tt.args.dir, tt.args.filename)
+			w, err := newWriter(tt.args.dir(t), tt.args.filename)
 			if err == nil {
-				defer os.Remove(w.filepath)
+				defer w.Close()
 			}
 
 			if (err != nil) != tt.wantErr {
@@ -104,7 +104,7 @@ func TestWriter_Write(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "closed file",
+			name: "empty block",
 			fields: fields{
 				filename: makeFilename("temp", time.Now().UnixNano(), TypeTemporary),
 			},
@@ -117,11 +117,13 @@ func TestWriter_Write(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w, err := newWriter("./", tt.fields.filename)
+			w, err := newWriter(t.TempDir(), tt.fields.filename)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.Remove(w.filepath)
+			defer func() {
+				_ = w.f.Close()
+			}()
 
 			w.closed = tt.fields.isClosed
 
@@ -168,11 +170,13 @@ func TestWriter_Close(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w, err := newWriter("./", tt.fields.filename)
+			w, err := newWriter(t.TempDir(), tt.fields.filename)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer os.Remove(w.filepath)
+			defer func() {
+				_ = w.f.Close()
+			}()
 
 			w.closed = tt.fields.isClosed
 			if err := w.Close(); (err != nil) != tt.wantErr {

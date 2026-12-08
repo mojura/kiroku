@@ -1,6 +1,7 @@
 package kiroku
 
 import (
+	"errors"
 	"io"
 	"os"
 	"testing"
@@ -369,4 +370,121 @@ func Test_mappedMeta_mapMeta(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_mappedMeta_SetDownloaded(t *testing.T) {
+	t.Run("basic", func(t *testing.T) {
+		opts := MakeOptions(t.TempDir(), "test")
+		m, err := newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		m.SetDownloaded(12345, TypeChunk)
+		got := m.Get()
+		if got.LastDownloadedTimestamp != 12345 || got.LastDownloadedType != TypeChunk {
+			t.Fatalf("SetDownloaded() meta = %+v, want timestamp=12345 type=%v", got, TypeChunk)
+		}
+
+		if err := m.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Verify persistence across reopen
+		m, err = newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+
+		got = m.Get()
+		if got.LastDownloadedTimestamp != 12345 || got.LastDownloadedType != TypeChunk {
+			t.Fatalf("persisted SetDownloaded() meta = %+v, want timestamp=12345 type=%v", got, TypeChunk)
+		}
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		opts := MakeOptions(t.TempDir(), "test")
+		m, err := newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Must be a safe no-op when closed
+		m.SetDownloaded(99999, TypeSnapshot)
+	})
+}
+
+func Test_mappedMeta_Update(t *testing.T) {
+	t.Run("basic", func(t *testing.T) {
+		opts := MakeOptions(t.TempDir(), "test")
+		m, err := newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+
+		err = m.Update(func(meta Meta) (Meta, error) {
+			meta.LastProcessedTimestamp = 54321
+			meta.LastProcessedType = TypeSnapshot
+			return meta, nil
+		})
+		if err != nil {
+			t.Fatalf("Update() unexpected error = %v", err)
+		}
+
+		got := m.Get()
+		if got.LastProcessedTimestamp != 54321 || got.LastProcessedType != TypeSnapshot {
+			t.Fatalf("Update() meta = %+v, want timestamp=54321 type=%v", got, TypeSnapshot)
+		}
+	})
+
+	t.Run("callback error leaves meta unchanged", func(t *testing.T) {
+		opts := MakeOptions(t.TempDir(), "test")
+		m, err := newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+
+		initial := Meta{LastProcessedTimestamp: 100, LastProcessedType: TypeChunk}
+		m.Set(initial)
+
+		cbErr := errors.New("update failed")
+		err = m.Update(func(meta Meta) (Meta, error) {
+			meta.LastProcessedTimestamp = 999
+			return meta, cbErr
+		})
+		if !errors.Is(err, cbErr) {
+			t.Fatalf("Update() error = %v, want %v", err, cbErr)
+		}
+		if got := m.Get(); got != initial {
+			t.Fatalf("Update() meta changed on error: got %+v, want %+v", got, initial)
+		}
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		opts := MakeOptions(t.TempDir(), "test")
+		m, err := newMappedMeta(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		called := false
+		if err := m.Update(func(meta Meta) (Meta, error) {
+			called = true
+			return meta, nil
+		}); err != nil {
+			t.Fatalf("Update() on closed unexpected error = %v", err)
+		}
+		if called {
+			t.Fatal("Update() callback should not be called when closed")
+		}
+	})
 }

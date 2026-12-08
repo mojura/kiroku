@@ -995,3 +995,104 @@ func TestProducer_TransactionWithoutSourceWritesNoChunk(t *testing.T) {
 		t.Fatalf("a snapshot without a source answered <%v>", err)
 	}
 }
+
+func TestProducer_CloseReleasesMappedMeta(t *testing.T) {
+	t.Run("normal close", func(t *testing.T) {
+		p, err := NewProducer(MakeOptions(t.TempDir(), "test"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err = p.Close(); err != nil {
+			t.Fatalf("Producer.Close() unexpected error: %v", err)
+		}
+
+		p.m.mux.RLock()
+		closed := p.m.closed
+		mm := p.m.mm
+		p.m.mux.RUnlock()
+		if !closed || mm != nil {
+			t.Fatalf("expected mappedMeta to be closed and unmapped after Close(); closed=%v, mm=%v", closed, mm)
+		}
+
+		// Second close should return ErrIsClosed without erroring on double-close of mappedMeta
+		if err = p.Close(); err == nil {
+			t.Fatal("expected error on second Producer.Close(), got nil")
+		}
+	})
+
+	t.Run("cancelled parent context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		p, err := NewProducerWithContext(ctx, MakeOptions(t.TempDir(), "test"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cancel()
+		if err = p.Close(); err == nil {
+			t.Fatal("expected ErrIsClosed when parent context is already cancelled")
+		}
+
+		p.m.mux.RLock()
+		closed := p.m.closed
+		mm := p.m.mm
+		p.m.mux.RUnlock()
+		if !closed || mm != nil {
+			t.Fatalf("expected mappedMeta to be closed and unmapped even when parent ctx cancelled; closed=%v, mm=%v", closed, mm)
+		}
+	})
+}
+
+func TestProducer_transactionCleanupOnFailure(t *testing.T) {
+	t.Run("removes temp file on rename failure", func(t *testing.T) {
+		dir := t.TempDir()
+		p, err := NewProducer(MakeOptions(dir, "test"), &NOOP{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+
+		var tempPath string
+		err = p.transaction(TypeChunk, func(w *Writer) error {
+			tempPath = w.filepath
+			if err := w.Write(Block("hello")); err != nil {
+				return err
+			}
+			w.filename.Name = "NON_EXISTENT"
+			return nil
+		})
+		if err == nil {
+			t.Fatal("expected rename error, got nil")
+		}
+
+		if _, statErr := os.Stat(tempPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected temp file %s to be removed after rename failure, statErr=%v", tempPath, statErr)
+		}
+	})
+
+	t.Run("propagates writer close error and removes temp file", func(t *testing.T) {
+		dir := t.TempDir()
+		p, err := NewProducer(MakeOptions(dir, "test"), &NOOP{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+
+		var tempPath string
+		err = p.transaction(TypeChunk, func(w *Writer) error {
+			tempPath = w.filepath
+			if err := w.Write(Block("hello")); err != nil {
+				return err
+			}
+			// Closing writer early causes transaction's w.Close() to return ErrIsClosed
+			return w.Close()
+		})
+		if err == nil {
+			t.Fatal("expected writer close error, got nil")
+		}
+
+		if _, statErr := os.Stat(tempPath); !os.IsNotExist(statErr) {
+			t.Fatalf("expected temp file %s to be removed after close error, statErr=%v", tempPath, statErr)
+		}
+	})
+}
