@@ -1,0 +1,39 @@
+name: Fuzz
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Fuzz ParseFilename
+        run: go test -run=^$ -fuzz=^FuzzParseFilename$ -fuzztime=5m ./...
+
+      - name: Fuzz ReaderForEach
+        run: go test -run=^$ -fuzz=^FuzzReaderForEach$ -fuzztime=5m ./...
+
+      - name: Fuzz BlockRoundTrip
+        run: go test -run=^$ -fuzz=^FuzzBlockRoundTrip$ -fuzztime=5m ./...
+
+      - name: Upload fuzz failure corpus
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus
+          path: testdata/fuzz/**
+          if-no-files-found: ignore

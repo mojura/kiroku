@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go-version: ['1.25', 'stable']
+        go-version: ['1.27.3', 'stable']
 
     steps:
       - name: Checkout
