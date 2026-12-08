@@ -1,5 +1,6 @@
 package kiroku
 
+// Ledger defines the interface for reading metadata and writing transactions or snapshots.
 type Ledger interface {
 	Meta() (m Meta, err error)
 	Transaction(fn func(*Transaction) error) (err error)

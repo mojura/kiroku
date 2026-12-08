@@ -2,27 +2,21 @@ package kiroku
 
 import "github.com/mojura/enkodo"
 
-// Block represents a block of data stored within history
+// Block represents a block of data stored within history.
 type Block []byte
 
-// MarshalEnkodo is a enkodo encoding helper func
+// MarshalEnkodo encodes the block into the provided encoder.
 func (b Block) MarshalEnkodo(enc *enkodo.Encoder) (err error) {
-	// Write key as bytes
-	if err = enc.Bytes(b); err != nil {
-		return
-	}
-
-	return
+	return enc.Bytes(b)
 }
 
-// UnmarshalEnkodo is a enkodo decoding helper func
+// UnmarshalEnkodo decodes the block from the provided decoder.
 func (b *Block) UnmarshalEnkodo(dec *enkodo.Decoder) (err error) {
 	var bs []byte
-	// Decode key as bytes
 	if err = dec.Bytes(&bs); err != nil {
-		return
+		return err
 	}
 
 	*b = bs
-	return
+	return nil
 }

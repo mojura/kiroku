@@ -1,17 +1,17 @@
 package kiroku
 
-func newSnapshot(w *Writer) *Snapshot {
+func newSnapshot(w *Writer) (out *Snapshot) {
 	var s Snapshot
 	s.w = w
 	return &s
 }
 
-// Snapshot manages a Kiroku transaction
+// Snapshot manages writing blocks to a Kiroku snapshot.
 type Snapshot struct {
 	w *Writer
 }
 
-// Write will add a write block to a writer
+// Write appends a block of data to the snapshot.
 func (s *Snapshot) Write(value []byte) (err error) {
 	return s.w.Write(value)
 }

@@ -1,6 +1,7 @@
 package kiroku
 
 import (
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path"
@@ -14,16 +15,14 @@ func newMappedMeta(opts Options) (mm *mappedMeta, err error) {
 	filename := opts.FullName() + ".kir"
 	filepath := path.Join(opts.Dir, filename)
 	if m.f, err = os.OpenFile(filepath, os.O_CREATE|os.O_RDWR, 0744); err != nil {
-		return
+		return nil, fmt.Errorf("open meta file %q: %w", filepath, err)
 	}
 
 	if err = m.mapMeta(); err != nil {
-		_ = m.f.Close()
-		return
+		return nil, stderrors.Join(err, m.f.Close())
 	}
 
-	mm = &m
-	return
+	return &m, nil
 }
 
 type mappedMeta struct {
@@ -40,11 +39,10 @@ func (m *mappedMeta) Get() (meta Meta) {
 	m.mux.RLock()
 	defer m.mux.RUnlock()
 	if m.closed {
-		return
+		return meta
 	}
 
-	meta = *m.m
-	return
+	return *m.m
 }
 
 func (m *mappedMeta) Set(meta Meta) {
@@ -61,16 +59,16 @@ func (m *mappedMeta) Update(fn func(Meta) (Meta, error)) (err error) {
 	m.mux.Lock()
 	defer m.mux.Unlock()
 	if m.closed {
-		return
+		return nil
 	}
 
 	var meta Meta
 	if meta, err = fn(*m.m); err != nil {
-		return
+		return err
 	}
 
 	*m.m = meta
-	return
+	return nil
 }
 
 func (m *mappedMeta) SetDownloaded(createdAt int64, t Type) {
@@ -99,58 +97,42 @@ func (m *mappedMeta) Close() (err error) {
 }
 
 func (m *mappedMeta) mapMeta() (err error) {
-	// Ensure underlying file is big enough for Meta bytes
 	if err = m.setSize(); err != nil {
-		err = fmt.Errorf("error setting file size: %v", err)
-		return
+		return fmt.Errorf("error setting file size: %w", err)
 	}
 
-	// Map bytes equal to the size of the Meta
 	if m.mm, err = mapRegion(m.f, int(metaSize)); err != nil {
-		err = fmt.Errorf("error initializing MMAP: %v", err)
-		return
+		return fmt.Errorf("error initializing MMAP: %w", err)
 	}
 
-	// Associate Meta with memory mapped bytes
 	m.m = newMetaFromBytes(m.mm)
-	return
+	return nil
 }
 
 func (m *mappedMeta) unmapMeta() (err error) {
-	// Ensure MMAP is set
 	if m.mm == nil {
-		// MMAP not set, return
-		return
+		return nil
 	}
 
-	// Unmap MMAP file
 	err = unmapRegion(m.mm)
-	// Unset mmap value
 	m.mm = nil
-	// Unset meta value
 	m.m = nil
-	return
+	return err
 }
 
 func (m *mappedMeta) setSize() (err error) {
 	var fi os.FileInfo
-	// Get file information
 	if fi, err = m.f.Stat(); err != nil {
-		err = fmt.Errorf("error getting file information: %v", err)
-		return
+		return fmt.Errorf("error getting file information: %w", err)
 	}
 
-	// Check file size
 	if fi.Size() == metaSize {
-		// File is as big as Meta size, nothing else is needed!
-		return
+		return nil
 	}
 
-	// Extend file to be big enough for the Meta bytes
 	if err = m.f.Truncate(metaSize); err != nil {
-		err = fmt.Errorf("error setting file size to %d: %v", metaSize, err)
-		return
+		return fmt.Errorf("error setting file size to %d: %w", metaSize, err)
 	}
 
-	return
+	return nil
 }

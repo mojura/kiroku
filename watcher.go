@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func newWatcher(ctx context.Context, opts Options, onTrigger func(Filename) error, ts ...Type) *watcher {
+func newWatcher(ctx context.Context, opts Options, onTrigger func(Filename) error, ts ...Type) (wp *watcher) {
 	var w watcher
 	w.ctx = ctx
 	w.opts = opts
@@ -24,7 +24,6 @@ func newWatcher(ctx context.Context, opts Options, onTrigger func(Filename) erro
 
 	// Initialize watch job
 	go w.watch()
-	// Associate returning pointer to created Producer
 	return &w
 }
 
@@ -55,7 +54,7 @@ func (w *watcher) watch() {
 	// Iterate until Producer is closed
 	for !isClosed(w.ctx) {
 		if ok, err = w.process(); err != nil {
-			err = fmt.Errorf("error processing: %v", err)
+			err = fmt.Errorf("error processing: %w", err)
 			w.opts.OnError(err)
 			w.sleep(w.opts.ErrorDelay)
 		}
@@ -68,10 +67,9 @@ func (w *watcher) watch() {
 
 func (w *watcher) processAll() (err error) {
 	var ok bool
-	// Iterate until Producer is closed
 	for {
 		if ok, err = w.process(); !ok || err != nil {
-			return
+			return err
 		}
 	}
 }
@@ -81,47 +79,40 @@ func (w *watcher) processAll() (err error) {
 //   - Watcher has been closed
 func (w *watcher) process() (ok bool, err error) {
 	var filename Filename
-	// Get next file for the target prefix
 	if filename, ok, err = w.getNext(); err != nil {
-		err = fmt.Errorf("error getting next %+v filename: <%v>, sleeping for %v and trying again", w.ts, err, w.opts.EndOfResultsDelay)
-		return
+		return ok, fmt.Errorf("error getting next %+v filename: <%w>, sleeping for %v and trying again", w.ts, err, w.opts.EndOfResultsDelay)
 	}
 
 	if !ok {
-		return
+		return false, nil
 	}
 
-	// Call provided function
 	if err = w.onTrigger(filename); err != nil {
-		err = fmt.Errorf("error encountered during action for <%s>: <%v>, sleeping for %v and trying again", filename, err, w.opts.ErrorDelay)
-		return
+		return ok, fmt.Errorf("error encountered during action for <%s>: <%w>, sleeping for %v and trying again", filename, err, w.opts.ErrorDelay)
 	}
 
-	return
+	return ok, nil
 }
 
 func (w *watcher) getNext() (filename Filename, ok bool, err error) {
 	cleanDir := filepath.Clean(w.opts.Dir)
 	fn := func(iteratingName string, info os.FileInfo) (err error) {
 		if info.IsDir() {
-			// We are not interested in directories, return
-			return
+			return nil
 		}
 
 		if filepath.Dir(iteratingName) != cleanDir {
-			// Current item is not in the same directory, return
-			return
+			return nil
 		}
 
 		truncated := filepath.Base(iteratingName)
-		// Check to see if current file is a match for the current name and prefix
 		parsed, parseErr := ParseFilename(truncated)
 		if parseErr != nil {
-			return
+			return nil
 		}
 
 		if parsed.Name != w.opts.FullName() {
-			return
+			return nil
 		}
 
 		for _, t := range w.ts {
@@ -132,12 +123,11 @@ func (w *watcher) getNext() (filename Filename, ok bool, err error) {
 			}
 		}
 
-		return
+		return nil
 	}
 
-	// Iterate through files within directory
 	err = walk(w.opts.Dir, fn)
-	return
+	return filename, ok, err
 }
 
 func (w *watcher) waitForNext() {

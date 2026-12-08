@@ -1,6 +1,7 @@
 package kiroku
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -10,34 +11,30 @@ import (
 	"github.com/mojura/enkodo"
 )
 
+// ErrEmptyBlock is returned when attempting to write an empty block.
 var ErrEmptyBlock = errors.New("invalid block, cannot be empty")
 
 func newWriter(dir string, filename Filename) (wp *Writer, err error) {
 	var w Writer
 	w.filename = filename
-	// Set filename as a combination of the provided directory, name, and a .kir extension
 	w.filepath = path.Join(dir, w.filename.String())
-	// Open target file
-	// Note: This will create the file if it does not exist
 	if w.f, err = createAppendFile(w.filepath); err != nil {
-		return
+		return nil, fmt.Errorf("create writer file %q: %w", w.filepath, err)
 	}
 
-	// Initialize enkodo writer
 	w.w = enkodo.NewWriter(w.f)
-	wp = &w
-	return
+	return &w, nil
 }
 
 // newDiscardWriter returns a Writer whose blocks are encoded and discarded,
-// for a Producer with no Source to export them to
-func newDiscardWriter() *Writer {
+// for a Producer with no Source to export them to.
+func newDiscardWriter() (wp *Writer) {
 	var w Writer
 	w.w = enkodo.NewWriter(io.Discard)
 	return &w
 }
 
-// Writer will write a history chunk
+// Writer encodes and writes blocks to a history chunk.
 type Writer struct {
 	mux sync.RWMutex
 
@@ -55,7 +52,7 @@ type Writer struct {
 	closed bool
 }
 
-// AddBlock will add a row
+// Write encodes and appends value to the chunk.
 func (w *Writer) Write(value Block) (err error) {
 	if len(value) == 0 {
 		return ErrEmptyBlock
@@ -68,16 +65,15 @@ func (w *Writer) Write(value Block) (err error) {
 		return errors.ErrIsClosed
 	}
 
-	// Encode block to writer
 	if err = w.w.Encode(value); err != nil {
-		return
+		return fmt.Errorf("encode block: %w", err)
 	}
 
 	w.blockCount++
-	return
+	return nil
 }
 
-// Close will close a writer
+// Close flushes and closes the writer and its underlying file.
 func (w *Writer) Close() (err error) {
 	w.mux.Lock()
 	defer w.mux.Unlock()

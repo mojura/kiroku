@@ -14,8 +14,8 @@ import (
 // so they can be easily mocked for testing purposes.
 var (
 	createFile       = os.Create
-	createAppendFile = func(filepath string) (f *os.File, err error) {
-		return os.OpenFile(filepath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0744)
+	createAppendFile = func(path string) (f *os.File, err error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0744)
 	}
 	renameFile = os.Rename
 	mapRegion  = func(f *os.File, length int) ([]byte, error) {
@@ -25,26 +25,22 @@ var (
 )
 
 func walk(dir string, fn func(string, os.FileInfo) error) (err error) {
-	wfn := func(filename string, info os.FileInfo, ierr error) (err error) {
+	wfn := func(filename string, info os.FileInfo, ierr error) error {
 		switch {
 		case ierr == nil:
-			// Call provided function
 			return fn(filename, info)
 		case filename == dir:
-			// We've encountered an error with the target directory, return iterating error
 			return ierr
 		default:
-			return
+			return nil
 		}
 	}
 
-	// Iterate through files within directory
 	if err = filepath.Walk(dir, wfn); err == errBreak {
-		// Error was break, set to nil
-		err = nil
+		return nil
 	}
 
-	return
+	return err
 }
 
 func getSnapshotName(name string) string {
@@ -82,9 +78,8 @@ func sleep(ctx context.Context, sleepDuration time.Duration) (err error) {
 		timer.Stop()
 		return ctx.Err()
 	case <-timer.C:
+		return nil
 	}
-
-	return
 }
 
 func handleTwoErrors(a, b error) (err error) {

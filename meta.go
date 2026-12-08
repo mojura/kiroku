@@ -7,23 +7,22 @@ var (
 	metaSize  = int64(unsafe.Sizeof(Meta{}))
 )
 
+func newMetaFromBytes(bs []byte) (out *Meta) {
+	return (*Meta)(unsafe.Pointer(&bs[0]))
+}
+
 func makeMetaFromFilename(filename string) (m Meta, err error) {
 	var parsed Filename
 	if parsed, err = ParseFilename(filename); err != nil {
-		return
+		return m, err
 	}
 
 	m.LastProcessedTimestamp = parsed.CreatedAt
 	m.LastProcessedType = parsed.Filetype
-	return
+	return m, nil
 }
 
-func newMetaFromBytes(bs []byte) *Meta {
-	// Associate meta with provided bytes
-	return (*Meta)(unsafe.Pointer(&bs[0]))
-}
-
-// Meta represents the historical meta data
+// Meta represents historical processing and download metadata.
 type Meta struct {
 	// LastProcessedTimestamp is the last processed timestamp
 	LastProcessedTimestamp int64 `json:"lastProcessedTimestamp"`
@@ -33,6 +32,7 @@ type Meta struct {
 	LastDownloadedType      Type  `json:"lastDownloadedType"`
 }
 
+// IsEmpty reports whether all metadata fields are at their zero values.
 func (m *Meta) IsEmpty() bool {
 	return *m == emptyMeta
 }

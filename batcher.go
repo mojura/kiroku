@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func newBatcher(batchDuration time.Duration, createTxn func(TransactionFn) error) *batcher {
+func newBatcher(batchDuration time.Duration, createTxn func(TransactionFn) error) (bp *batcher) {
 	var b batcher
 	b.batchDuration = batchDuration
 	b.createTxn = createTxn
@@ -25,17 +25,18 @@ type batcher struct {
 func (b *batcher) Batch(fn BatchFn) (err error) {
 	b.mux.Lock()
 	defer b.mux.Unlock()
+
 	if b.txn != nil {
 		fn(b.txn)
-		return
+		return nil
 	}
 
 	if err = b.create(); err != nil {
-		return
+		return err
 	}
 
 	fn(b.txn)
-	return
+	return nil
 }
 
 func (b *batcher) create() (err error) {
@@ -55,7 +56,7 @@ func (b *batcher) create() (err error) {
 	case err = <-errCh:
 	}
 
-	return
+	return err
 }
 
 func (b *batcher) completeTransaction() (err error) {
@@ -66,7 +67,8 @@ func (b *batcher) completeTransaction() (err error) {
 	defer b.mux.Unlock()
 	// De-reference transaction
 	b.txn = nil
-	return
+	return nil
 }
 
+// BatchFn is a callback invoked with an active batched Transaction.
 type BatchFn func(*Transaction)

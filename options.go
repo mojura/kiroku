@@ -23,14 +23,14 @@ const (
 	DefaultBatchDuration = time.Second * 10
 )
 
-// MakeOptions will create new Options
+// MakeOptions constructs Options with the provided directory and name.
 func MakeOptions(dir, name string) (o Options) {
 	o.Dir = dir
 	o.Name = name
-	return
+	return o
 }
 
-// Options represent Kiroku options
+// Options configures Kiroku producer and consumer behavior.
 type Options struct {
 	Dir       string `toml:"dir" json:"dir"`
 	Name      string `toml:"name" json:"name"`
@@ -69,7 +69,7 @@ type Options struct {
 	RangeEnd time.Time `toml:"range_end" json:"rangeEnd"`
 }
 
-// Validate ensures that the Options have all the required fields set
+// Validate verifies required option fields and populates defaults for unset values.
 func (o *Options) Validate() (err error) {
 	var errs errors.ErrorList
 	if len(o.Dir) == 0 {
@@ -84,6 +84,7 @@ func (o *Options) Validate() (err error) {
 	return errs.Err()
 }
 
+// FullName returns the namespaced name when Namespace is set, or Name otherwise.
 func (o *Options) FullName() string {
 	if len(o.Namespace) == 0 {
 		return o.Name
