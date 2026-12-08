@@ -1,8 +1,4 @@
-github.com/edsrzf/mmap-go v1.1.0 h1:6EUwBLQ/Mcr1EYLE4Tn1VdW1A4ckqCQWZBw8Hr0kjpQ=
-github.com/edsrzf/mmap-go v1.1.0/go.mod h1:19H/e8pUPLicwkyNgOykDXkJ9F0MHE+Z52B8EIth78Q=
 github.com/gdbu/errors v0.5.0 h1:Eind/t7U7V8ALS9U5BGl4Sgf/o4OrAZHYXvZO33Hbd0=
 github.com/gdbu/errors v0.5.0/go.mod h1:npjb1xcBE8Z692We7B/woYfmYpfOQj/alXNXZ3TT2YQ=
 github.com/mojura/enkodo v1.0.0 h1:OUzr+WtZSQ+SfH7oobsqN4eJ7XbWLcV7KqjOO6NKoJk=
 github.com/mojura/enkodo v1.0.0/go.mod h1:C7QYEVX+seeck7X3/QgrrcRUOu3seuZ1ptF61q6vojk=
-golang.org/x/sys v0.0.0-20211216021012-1d35b9e2eb4e h1:fLOSk5Q00efkSvAm+4xcoXD+RRmLmmulPn5I3Y9F2EM=
-golang.org/x/sys v0.0.0-20211216021012-1d35b9e2eb4e/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=

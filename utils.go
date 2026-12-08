@@ -6,9 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"time"
-
-	"github.com/edsrzf/mmap-go"
 )
 
 // This block is for aliases of common OS operations. They are setup as aliases
@@ -19,7 +18,10 @@ var (
 		return os.OpenFile(filepath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0744)
 	}
 	renameFile = os.Rename
-	mapRegion  = mmap.MapRegion
+	mapRegion  = func(f *os.File, length int) ([]byte, error) {
+		return syscall.Mmap(int(f.Fd()), 0, length, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	}
+	unmapRegion = syscall.Munmap
 )
 
 func walk(dir string, fn func(string, os.FileInfo) error) (err error) {
