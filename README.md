@@ -34,12 +34,16 @@ go get github.com/mojura/kiroku
 Configure a `Producer` or `Consumer` with `MakeOptions` and provide a `Source` implementation such as the built-in filesystem-backed `IOSource`. Ensure the working directory passed to `MakeOptions` exists before creating a `Producer` or `Consumer`.
 
 ```go
-if err := os.MkdirAll("./data/producer", 0755); err != nil {
+var (
+	src *kiroku.IOSource
+	err error
+)
+
+if err = os.MkdirAll("./data/producer", 0o755); err != nil {
 	log.Fatal(err)
 }
 
-src, err := kiroku.NewIOSource("./data")
-if err != nil {
+if src, err = kiroku.NewIOSource("./data"); err != nil {
 	log.Fatal(err)
 }
 
@@ -51,41 +55,45 @@ opts := kiroku.MakeOptions("./data/producer", "events")
 Create a `Producer` with `NewProducer` (or `NewProducerWithContext`) to write transactions, snapshots, or batched blocks, and call `Close` to flush pending exports cleanly. If `src` is `nil`, writes are encoded and discarded without staging local files.
 
 ```go
-p, err := kiroku.NewProducer(opts, src)
-if err != nil {
+var (
+	p   *kiroku.Producer
+	err error
+)
+
+if p, err = kiroku.NewProducer(opts, src); err != nil {
 	log.Fatal(err)
 }
 defer p.Close()
 
 // Write a transaction chunk
-err = p.Transaction(func(txn *kiroku.Transaction) error {
-	if err := txn.Write([]byte("hello")); err != nil {
+if err = p.Transaction(func(txn *kiroku.Transaction) (err error) {
+	if err = txn.Write([]byte("hello")); err != nil {
 		return err
 	}
+
 	return txn.Write([]byte("world"))
-})
-if err != nil {
+}); err != nil {
 	log.Fatal(err)
 }
 
 // Write a full snapshot
-err = p.Snapshot(func(ss *kiroku.Snapshot) error {
+if err = p.Snapshot(func(ss *kiroku.Snapshot) (err error) {
 	return ss.Write([]byte("full state snapshot"))
-})
-if err != nil {
+}); err != nil {
 	log.Fatal(err)
 }
 
 // Batch multiple writes into a single transaction window
-err = p.Batch(func(txn *kiroku.Transaction) {
-	_ = txn.Write([]byte("batched event"))
-})
-if err != nil {
+if err = p.Batch(func(txn *kiroku.Transaction) {
+	if writeErr := txn.Write([]byte("batched event")); writeErr != nil {
+		log.Println(writeErr)
+	}
+}); err != nil {
 	log.Fatal(err)
 }
 
 // Or write a single block to the current batch window
-if err := p.BatchBlock([]byte("another batched event")); err != nil {
+if err = p.BatchBlock([]byte("another batched event")); err != nil {
 	log.Fatal(err)
 }
 ```
@@ -95,22 +103,26 @@ if err := p.BatchBlock([]byte("another batched event")); err != nil {
 Use `NewConsumer` (or `NewConsumerWithContext`) for continuous background syncing, or `NewOneShotConsumer` (or `NewOneShotConsumerWithContext`) to catch up through all currently available snapshots and chunks and then exit.
 
 ```go
-if err := os.MkdirAll("./data/consumer", 0755); err != nil {
+var (
+	c   *kiroku.Consumer
+	err error
+)
+
+if err = os.MkdirAll("./data/consumer", 0o755); err != nil {
 	log.Fatal(err)
 }
 
 consumerOpts := kiroku.MakeOptions("./data/consumer", "events")
 
-onUpdate := func(t kiroku.Type, r *kiroku.Reader) error {
-	return r.ForEach(0, func(b kiroku.Block) error {
+onUpdate := func(t kiroku.Type, r *kiroku.Reader) (err error) {
+	return r.ForEach(0, func(b kiroku.Block) (err error) {
 		fmt.Printf("%s: %s\n", t, string(b))
 		return nil
 	})
 }
 
 // Continuous consumer
-c, err := kiroku.NewConsumer(consumerOpts, src, onUpdate)
-if err != nil {
+if c, err = kiroku.NewConsumer(consumerOpts, src, onUpdate); err != nil {
 	log.Fatal(err)
 }
 defer c.Close()
@@ -119,7 +131,7 @@ defer c.Close()
 For batch jobs or catch-up CLI tools, run a one-shot consumer instead:
 
 ```go
-if err := kiroku.NewOneShotConsumer(consumerOpts, src, onUpdate); err != nil {
+if err = kiroku.NewOneShotConsumer(consumerOpts, src, onUpdate); err != nil {
 	log.Fatal(err)
 }
 ```
@@ -129,20 +141,23 @@ if err := kiroku.NewOneShotConsumer(consumerOpts, src, onUpdate); err != nil {
 Use `NewReader` with any `kiroku.File` (such as `*os.File` or `*bytes.Reader`), or use the `Read` helper to open and process a chunk or snapshot file by path.
 
 ```go
+var (
+	f   *os.File
+	err error
+)
+
 // Read directly from a file path
-err := kiroku.Read("events.1700000000000000000.chunk.kir", func(r *kiroku.Reader) error {
-	return r.ForEach(0, func(b kiroku.Block) error {
+if err = kiroku.Read("events.1700000000000000000.chunk.kir", func(r *kiroku.Reader) (err error) {
+	return r.ForEach(0, func(b kiroku.Block) (err error) {
 		fmt.Println("Block:", string(b))
 		return nil
 	})
-})
-if err != nil {
+}); err != nil {
 	log.Fatal(err)
 }
 
 // Wrap an existing kiroku.File and copy its raw bytes
-f, err := os.Open("events.1700000000000000000.chunk.kir")
-if err != nil {
+if f, err = os.Open("events.1700000000000000000.chunk.kir"); err != nil {
 	log.Fatal(err)
 }
 defer f.Close()
@@ -150,7 +165,7 @@ defer f.Close()
 r := kiroku.NewReader(f)
 
 var dst bytes.Buffer
-if _, err := r.Copy(&dst); err != nil {
+if _, err = r.Copy(&dst); err != nil {
 	log.Fatal(err)
 }
 ```
