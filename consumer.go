@@ -34,18 +34,17 @@ func NewConsumer(opts Options, src Source, onUpdate UpdateFunc) (mp *Consumer, e
 	return NewConsumerWithContext(context.Background(), opts, src, onUpdate)
 }
 
-// NewConsumerWithContext will initialize a new Consumer instance with a provided context.Context
+// NewConsumerWithContext initializes a new Consumer instance with the provided context.
 func NewConsumerWithContext(ctx context.Context, opts Options, src Source, onUpdate UpdateFunc) (c *Consumer, err error) {
 	if c, err = newConsumer(ctx, opts, src, onUpdate); err != nil {
-		return
+		return nil, err
 	}
 
 	if err = c.getLatestSnapshot(); err != nil {
-		err = fmt.Errorf("Consumer.NewConsumerWithContext(): error getting latest snapshot: %v", err)
+		err = fmt.Errorf("Consumer.NewConsumerWithContext(): error getting latest snapshot: %w", err)
 		c.opts.OnError(err)
 		_ = c.Close()
-		c = nil
-		return
+		return nil, err
 	}
 
 	c.swg.Add(c.opts.ConsumerConcurrencyCount)
@@ -53,27 +52,27 @@ func NewConsumerWithContext(ctx context.Context, opts Options, src Source, onUpd
 		go c.scan(false)
 	}
 
-	return
+	return c, nil
 }
 
-// NewOneShotConsumer will initialize a new one-shot Consumer instance with a provided context.Context
+// NewOneShotConsumer runs a one-shot Consumer instance with a background context until EOF.
 func NewOneShotConsumer(opts Options, src Source, onUpdate UpdateFunc) (err error) {
 	ctx := context.Background()
 	return NewOneShotConsumerWithContext(ctx, opts, src, onUpdate)
 }
 
-// NewConsumerWithContext will initialize a new Consumer instance with a provided context.Context
+// NewOneShotConsumerWithContext runs a one-shot Consumer instance with the provided context until EOF.
 func NewOneShotConsumerWithContext(ctx context.Context, opts Options, src Source, onUpdate UpdateFunc) (err error) {
 	var c *Consumer
 	if c, err = newConsumer(ctx, opts, src, onUpdate); err != nil {
-		return
+		return err
 	}
 
 	if err = c.getLatestSnapshot(); err != nil {
-		err = fmt.Errorf("Consumer.NewOneShotConsumerWithContext(): error getting latest snapshot: %v", err)
+		err = fmt.Errorf("Consumer.NewOneShotConsumerWithContext(): error getting latest snapshot: %w", err)
 		c.opts.OnError(err)
 		_ = c.Close()
-		return
+		return err
 	}
 
 	c.swg.Add(c.opts.ConsumerConcurrencyCount)
@@ -88,11 +87,11 @@ func NewOneShotConsumerWithContext(ctx context.Context, opts Options, src Source
 func newConsumer(ctx context.Context, opts Options, src Source, onUpdate UpdateFunc) (ref *Consumer, err error) {
 	var c Consumer
 	if err = opts.Validate(); err != nil {
-		return
+		return nil, err
 	}
 
 	if c.m, err = newMappedMeta(opts); err != nil {
-		return
+		return nil, err
 	}
 
 	_ = c.m.Update(func(meta Meta) (out Meta, err error) {
@@ -112,8 +111,7 @@ func newConsumer(ctx context.Context, opts Options, src Source, onUpdate UpdateF
 			}
 		}
 
-		out = meta
-		return
+		return meta, nil
 	})
 
 	c.ctx, c.close = context.WithCancel(ctx)
@@ -123,8 +121,7 @@ func newConsumer(ctx context.Context, opts Options, src Source, onUpdate UpdateF
 	c.queueLength = c.getQueueLength()
 
 	c.w = newWatcher(c.ctx, c.opts, c.onChunk, TypeChunk, TypeSnapshot)
-	ref = &c
-	return
+	return &c, nil
 }
 
 // Consumer represents a read-only instance of historical DB entries
@@ -156,15 +153,13 @@ type Consumer struct {
 	swg sync.WaitGroup
 }
 
-// Meta will return a copy of the current Meta
+// Meta returns a copy of the current Meta.
 func (c *Consumer) Meta() (meta Meta, err error) {
 	if isClosed(c.ctx) {
-		err = errors.ErrIsClosed
-		return
+		return meta, errors.ErrIsClosed
 	}
 
-	meta = c.m.Get()
-	return
+	return c.m.Get(), nil
 }
 
 // Close will close the selected instance of Kiroku
@@ -233,7 +228,7 @@ func (c *Consumer) scan(endOnEOF bool) {
 			err = nil
 
 		default:
-			err = fmt.Errorf("Consumer.scan(): error updating: %v", err)
+			err = fmt.Errorf("Consumer.scan(): error updating: %w", err)
 			c.opts.OnError(err)
 			hasError = true
 			err = sleep(c.ctx, c.opts.ErrorDelay)
@@ -246,7 +241,7 @@ func (c *Consumer) sync() (err error) {
 		err = c.getNext()
 	}
 
-	return
+	return err
 }
 
 func (c *Consumer) isWithinCapcity() (ok bool) {
@@ -267,11 +262,11 @@ func (c *Consumer) isWithinCapcity() (ok bool) {
 		fmt.Printf("Consumer[%s].isWithinCapacity(): Length %d / Limit %d / Ok %v\n", c.opts.FullName(), c.queueLength, c.opts.ConsumerFileLimit, ok)
 	}
 
-	return
+	return ok
 }
 
 func (c *Consumer) getQueueLength() (n int64) {
-	_ = filepath.Walk(c.opts.Dir, func(path string, info fs.FileInfo, ierr error) (err error) {
+	_ = filepath.Walk(c.opts.Dir, func(p string, info fs.FileInfo, ierr error) (err error) {
 		switch {
 		case ierr == nil:
 		case os.IsNotExist(ierr):
@@ -282,7 +277,7 @@ func (c *Consumer) getQueueLength() (n int64) {
 		}
 
 		var fn Filename
-		base := filepath.Base(path)
+		base := filepath.Base(p)
 		if fn, err = ParseFilename(base); err != nil {
 			return nil
 		}
@@ -295,36 +290,35 @@ func (c *Consumer) getQueueLength() (n int64) {
 		return nil
 	})
 
-	return
+	return n
 }
 
 func (c *Consumer) getNextFilename(meta Meta) (filename string, err error) {
 	var ok bool
 	if filename, ok = c.f.Shift(); ok {
-		return
+		return filename, nil
 	}
 
 	// Our filelist is empty, so we need to repopulate it.
 	// Determine the filename of our last processed file by using the last processed timestamp and type
 	lastFile := makeFilename(c.opts.FullName(), meta.LastProcessedTimestamp, meta.LastProcessedType)
 
-	var filenames []string
+	var list []string
 	// Get next batch of filenames starting from immediately after the last file we processed
-	filenames, err = c.src.GetNextList(c.ctx, c.opts.FullName(), lastFile.String(), c.opts.ConsumerGetNextListSize)
+	list, err = c.src.GetNextList(c.ctx, c.opts.FullName(), lastFile.String(), c.opts.ConsumerGetNextListSize)
 	switch err {
 	case nil:
-		c.f.Append(filenames)
+		c.f.Append(list)
 		if filename, ok = c.f.Shift(); !ok {
-			err = ErrEmptyList
+			return "", ErrEmptyList
 		}
 
-		return
+		return filename, nil
 	case io.EOF:
-		return
+		return "", err
 
 	default:
-		err = fmt.Errorf("error getting next list: %v", err)
-		return
+		return "", fmt.Errorf("error getting next list: %w", err)
 	}
 }
 
@@ -336,34 +330,31 @@ func (c *Consumer) getNext() (err error) {
 	var filename string
 	if err = c.m.Update(func(meta Meta) (out Meta, err error) {
 		if filename, err = c.getNextFilename(meta); err != nil {
-			return
+			return out, err
 		}
 
 		var parsed Filename
 		if parsed, err = ParseFilename(filename); err != nil {
-			return
+			return out, err
 		}
 
 		if !c.isWithinRange(parsed) {
-			err = io.EOF
-			return
+			return out, io.EOF
 		}
 
 		// Set last processed
 		meta.LastProcessedTimestamp = parsed.CreatedAt
 		meta.LastProcessedType = parsed.Filetype
-		out = meta
-		return
+		return meta, nil
 	}); err != nil {
-		return
+		return err
 	}
 
 	if err = c.download(filename); err != nil {
-		err = fmt.Errorf("error downloading <%s>: %v", filename, err)
-		return
+		return fmt.Errorf("error downloading <%s>: %w", filename, err)
 	}
 
-	return
+	return nil
 }
 
 func (c *Consumer) isWithinRange(filename Filename) (inRange bool) {
@@ -377,22 +368,21 @@ func (c *Consumer) isWithinRange(filename Filename) (inRange bool) {
 
 func (c *Consumer) shouldDownload(latestSnapshot string) (should bool, err error) {
 	if len(latestSnapshot) == 0 {
-		return
+		return false, nil
 	}
 
 	var meta Meta
 	if meta, err = c.Meta(); err != nil {
-		return
+		return false, err
 	}
 
 	var parsed Filename
 	if parsed, err = ParseFilename(latestSnapshot); err != nil {
-		err = fmt.Errorf("error determining if should download snapshot <%s>: %v", latestSnapshot, err)
-		return
+		return false, fmt.Errorf("error determining if should download snapshot <%s>: %w", latestSnapshot, err)
 	}
 
 	if !c.opts.RangeEnd.IsZero() && c.opts.RangeEnd.UnixNano() < parsed.CreatedAt {
-		return
+		return false, nil
 	}
 
 	// If the latest snapshot timestamp is after the last processed timestamp, we should download
@@ -405,16 +395,15 @@ func (c *Consumer) getLatestSnapshot() (err error) {
 	switch err {
 	case nil:
 	case os.ErrNotExist:
-		err = nil
-		return
+		return nil
 
 	default:
-		return
+		return err
 	}
 
 	var should bool
 	if should, err = c.shouldDownload(latestSnapshot); err != nil || !should {
-		return
+		return err
 	}
 
 	filename, _ := ParseFilename(latestSnapshot)
@@ -422,15 +411,14 @@ func (c *Consumer) getLatestSnapshot() (err error) {
 	_ = c.m.Update(func(m Meta) (out Meta, err error) {
 		m.LastProcessedTimestamp = filename.CreatedAt
 		m.LastProcessedType = filename.Filetype
-		out = m
-		return
+		return m, nil
 	})
 
 	if err = c.download(latestSnapshot); err != nil {
-		return fmt.Errorf("error downloading initial snapshot <%s>: %v", latestSnapshot, err)
+		return fmt.Errorf("error downloading initial snapshot <%s>: %w", latestSnapshot, err)
 	}
 
-	return
+	return nil
 }
 
 func (c *Consumer) getLatestSnapshotFilename() (filename string, err error) {
@@ -444,11 +432,11 @@ func (c *Consumer) getLatestSnapshotFilename() (filename string, err error) {
 			return nil
 
 		default:
-			return
+			return err
 		}
 	})
 
-	return
+	return filename, err
 }
 
 func (c *Consumer) download(filename string) (err error) {
@@ -456,63 +444,57 @@ func (c *Consumer) download(filename string) (err error) {
 	c.opts.OnLog(fmt.Sprintf("downloading <%s>", filename))
 	defer c.opts.OnLog(fmt.Sprintf("downloaded <%s>", filename))
 	if tmpFilepath, err = c.downloadTemp(filename); err != nil {
-		return
+		return err
 	}
 	// Always ensure temporary file is deleted after this function is over
 	// Note: If there are no errors through this func, this will technically fail
 	// due to the tmp filepath being renamed
 	defer os.Remove(tmpFilepath)
 
-	filepath := path.Join(c.opts.Dir, filename)
-	if err = renameFile(tmpFilepath, filepath); err != nil {
-		err = fmt.Errorf("error renaming temporary file: %v", err)
-		return
+	fp := path.Join(c.opts.Dir, filename)
+	if err = renameFile(tmpFilepath, fp); err != nil {
+		return fmt.Errorf("error renaming temporary file: %w", err)
 	}
 
 	var fnm Filename
 	if fnm, err = ParseFilename(filename); err != nil {
-		err = fmt.Errorf("error parsing filename <%s>: %v", filename, err)
-		return
+		return fmt.Errorf("error parsing filename <%s>: %w", filename, err)
 	}
 
 	c.m.SetDownloaded(fnm.CreatedAt, fnm.Filetype)
 	c.w.trigger()
-	return
+	return nil
 }
 
 func (c *Consumer) downloadTemp(filename string) (tmpFilepath string, err error) {
 	var tmp *os.File
 	tmpFilepath = path.Join(c.opts.Dir, "_downloading."+filename)
 	if tmp, err = createFile(tmpFilepath); err != nil {
-		err = fmt.Errorf("error creating chunk: %v", err)
-		return
+		return tmpFilepath, fmt.Errorf("error creating chunk: %w", err)
 	}
 	defer tmp.Close()
 
 	if err = c.src.Import(c.ctx, c.opts.FullName(), filename, tmp); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpFilepath)
-		err = fmt.Errorf("error downloading from source: %v", err)
-		return
+		return tmpFilepath, fmt.Errorf("error downloading from source: %w", err)
 	}
 
-	return
+	return tmpFilepath, nil
 }
 
 func (c *Consumer) onChunk(filename Filename) (err error) {
 	// Process chunk
-	filepath := path.Join(c.opts.Dir, filename.String())
-	if err = Read(filepath, func(r *Reader) (err error) {
+	fp := path.Join(c.opts.Dir, filename.String())
+	if err = Read(fp, func(r *Reader) (err error) {
 		return c.onUpdate(filename.Filetype, r)
 	}); err != nil {
-		err = fmt.Errorf("error encountered while processing: %v", err)
-		return
+		return fmt.Errorf("error encountered while processing: %w", err)
 	}
 
-	if err = os.Remove(filepath); err != nil {
-		err = fmt.Errorf("error encountered while removing processed file <%s>: %v", filename, err)
-		return
+	if err = os.Remove(fp); err != nil {
+		return fmt.Errorf("error encountered while removing processed file <%s>: %w", filename, err)
 	}
 
-	return
+	return nil
 }
