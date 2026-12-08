@@ -11,7 +11,17 @@
 
 Kiroku is a general-purpose historical record system built on append-only data blocks. It was created as the action persistence layer for [Mojura](https://github.com/mojura/mojura), supporting durable transaction chunks, full snapshots, and pluggable storage sources for producing and consuming history streams.
 
+## Overview
+
+- **Append-only blocks:** Transactions and snapshots store binary `Block` (`[]byte`) payloads encoded with [Enkodo](https://github.com/mojura/enkodo).
+- **Atomic staging & async export:** A `Producer` writes to a temporary file first, atomically renames it on commit, and exports finished `.chunk.kir` and `.snapshot.kir` files to a `Source` in the background.
+- **Snapshot bootstrap:** When a snapshot is exported, the producer updates `_latestSnapshots/<FullName>.txt` in the `Source`. New or lagging consumers fetch the latest snapshot first before tailing subsequent chunks.
+- **Memory-mapped state:** Both `Producer` and `Consumer` track progress (`Meta`) in a memory-mapped `<FullName>.kir` file inside `Options.Dir`.
+- **Pluggable storage:** Ships with `IOSource` (local filesystem) and `NOOP` (no-op for testing), and works with any custom `Source` implementation.
+
 ## Installation
+
+Requires Go 1.27.3 or later.
 
 ```bash
 go get github.com/mojura/kiroku
@@ -21,9 +31,13 @@ go get github.com/mojura/kiroku
 
 ### Options & Source
 
-Configure a `Producer` or `Consumer` with `MakeOptions` and provide a `Source` implementation such as the built-in filesystem-backed `IOSource`:
+Configure a `Producer` or `Consumer` with `MakeOptions` and provide a `Source` implementation such as the built-in filesystem-backed `IOSource`. Ensure the working directory passed to `MakeOptions` exists before creating a `Producer` or `Consumer`.
 
 ```go
+if err := os.MkdirAll("./data/producer", 0755); err != nil {
+	log.Fatal(err)
+}
+
 src, err := kiroku.NewIOSource("./data")
 if err != nil {
 	log.Fatal(err)
@@ -34,7 +48,7 @@ opts := kiroku.MakeOptions("./data/producer", "events")
 
 ### Producer
 
-Create a `Producer` with `NewProducer` to write transactions, snapshots, or batched blocks, and call `Close` to flush pending exports cleanly.
+Create a `Producer` with `NewProducer` (or `NewProducerWithContext`) to write transactions, snapshots, or batched blocks, and call `Close` to flush pending exports cleanly. If `src` is `nil`, writes are encoded and discarded without staging local files.
 
 ```go
 p, err := kiroku.NewProducer(opts, src)
@@ -69,13 +83,22 @@ err = p.Batch(func(txn *kiroku.Transaction) {
 if err != nil {
 	log.Fatal(err)
 }
+
+// Or write a single block to the current batch window
+if err := p.BatchBlock([]byte("another batched event")); err != nil {
+	log.Fatal(err)
+}
 ```
 
 ### Consumer
 
-Use `NewConsumer` for continuous background syncing or `NewOneShotConsumer` to catch up through all currently available chunks and snapshots and then exit.
+Use `NewConsumer` (or `NewConsumerWithContext`) for continuous background syncing, or `NewOneShotConsumer` (or `NewOneShotConsumerWithContext`) to catch up through all currently available snapshots and chunks and then exit.
 
 ```go
+if err := os.MkdirAll("./data/consumer", 0755); err != nil {
+	log.Fatal(err)
+}
+
 consumerOpts := kiroku.MakeOptions("./data/consumer", "events")
 
 onUpdate := func(t kiroku.Type, r *kiroku.Reader) error {
@@ -91,8 +114,11 @@ if err != nil {
 	log.Fatal(err)
 }
 defer c.Close()
+```
 
-// Or one-shot consumer (processes available history and closes automatically)
+For batch jobs or catch-up CLI tools, run a one-shot consumer instead:
+
+```go
 if err := kiroku.NewOneShotConsumer(consumerOpts, src, onUpdate); err != nil {
 	log.Fatal(err)
 }
@@ -100,11 +126,11 @@ if err := kiroku.NewOneShotConsumer(consumerOpts, src, onUpdate); err != nil {
 
 ### Reader
 
-Use `NewReader` with any `kiroku.File` (such as `*os.File` or `*bytes.Reader`), or use the `Read` helper to open and process a chunk file by path.
+Use `NewReader` with any `kiroku.File` (such as `*os.File` or `*bytes.Reader`), or use the `Read` helper to open and process a chunk or snapshot file by path.
 
 ```go
 // Read directly from a file path
-err := kiroku.Read("events.0000000000000000001.kir", func(r *kiroku.Reader) error {
+err := kiroku.Read("events.1700000000000000000.chunk.kir", func(r *kiroku.Reader) error {
 	return r.ForEach(0, func(b kiroku.Block) error {
 		fmt.Println("Block:", string(b))
 		return nil
@@ -114,8 +140,8 @@ if err != nil {
 	log.Fatal(err)
 }
 
-// Wrap an existing kiroku.File and iterate or copy its contents
-f, err := os.Open("events.0000000000000000001.kir")
+// Wrap an existing kiroku.File and copy its raw bytes
+f, err := os.Open("events.1700000000000000000.chunk.kir")
 if err != nil {
 	log.Fatal(err)
 }
@@ -128,3 +154,44 @@ if _, err := r.Copy(&dst); err != nil {
 	log.Fatal(err)
 }
 ```
+
+## Configuration
+
+`Options` supports TOML and JSON tags and fills sensible defaults during `Validate`:
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `Dir` | — | Required working directory for metadata and staged files. |
+| `Name` | — | Required stream name. |
+| `Namespace` | `""` | Optional prefix; `FullName()` formats as `<Namespace>_<Name>`. |
+| `BatchDuration` | `10s` | How long a `Batch` transaction window stays open. |
+| `EndOfResultsDelay` | `10s` | Delay before polling `Source` again after `io.EOF` or a full queue. |
+| `ErrorDelay` | `30s` | Delay before retrying after a watcher or consumer error. |
+| `ConsumerConcurrencyCount` | `1` | Number of concurrent consumer scan workers. |
+| `ConsumerFileLimit` | `1000` | Maximum queued consumer files on disk before pausing downloads. |
+| `ConsumerGetNextListSize` | `3 * ConsumerFileLimit` | Maximum keys requested per `Source.GetNextList` call. |
+| `RangeStart` | zero | Optional earliest timestamp to sync from. |
+| `RangeEnd` | zero | Optional latest timestamp to sync through. |
+| `AvoidExportOnClose` | `false` | Skip flushing remaining staged files when closing a `Producer`. |
+| `OnLog` / `OnError` / `OnResume` | no-op / `nil` | Optional lifecycle and error callbacks. |
+| `Debugging` | `false` | Prints consumer queue and polling diagnostics to stdout. |
+
+## File Naming & Storage Layout
+
+Kiroku files follow the canonical format `<FullName>.<unix_nano>.<type>.kir` (parsed via `ParseFilename`), where `<type>` is one of:
+
+- `chunk` (`TypeChunk`) — incremental transaction block stream
+- `snapshot` (`TypeSnapshot`) — full state snapshot
+- `tmp` (`TypeTemporary`) — in-progress local write prior to commit
+
+Inside `Options.Dir`, Kiroku also maintains `<FullName>.kir` as the memory-mapped `Meta` file.
+
+## Testing
+
+```bash
+go test -race ./...
+```
+
+## License
+
+Kiroku is licensed under the MIT License. See [LICENSE](LICENSE) for details.
