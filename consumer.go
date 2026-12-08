@@ -43,6 +43,8 @@ func NewConsumerWithContext(ctx context.Context, opts Options, src Source, onUpd
 	if err = c.getLatestSnapshot(); err != nil {
 		err = fmt.Errorf("Consumer.NewConsumerWithContext(): error getting latest snapshot: %v", err)
 		c.opts.OnError(err)
+		_ = c.Close()
+		c = nil
 		return
 	}
 
@@ -70,6 +72,7 @@ func NewOneShotConsumerWithContext(ctx context.Context, opts Options, src Source
 	if err = c.getLatestSnapshot(); err != nil {
 		err = fmt.Errorf("Consumer.NewOneShotConsumerWithContext(): error getting latest snapshot: %v", err)
 		c.opts.OnError(err)
+		_ = c.Close()
 		return
 	}
 
@@ -92,8 +95,7 @@ func newConsumer(ctx context.Context, opts Options, src Source, onUpdate UpdateF
 		return
 	}
 
-	rangeStart := opts.RangeStart.UnixNano() - 1
-	if err = c.m.Update(func(meta Meta) (out Meta, err error) {
+	_ = c.m.Update(func(meta Meta) (out Meta, err error) {
 		// Set the last processed values as the last downloaded values if the values are set
 		// This will ensure that any downloads that did not complete will be re-tried
 		// when this scan process begins
@@ -103,23 +105,22 @@ func newConsumer(ctx context.Context, opts Options, src Source, onUpdate UpdateF
 		}
 
 		// Ensure the last processed timestamp is not less than the range start
-		if meta.LastProcessedTimestamp < rangeStart {
-			meta.LastProcessedTimestamp = rangeStart
+		if !opts.RangeStart.IsZero() {
+			rangeStart := opts.RangeStart.UnixNano() - 1
+			if meta.LastProcessedTimestamp < rangeStart {
+				meta.LastProcessedTimestamp = rangeStart
+			}
 		}
 
 		out = meta
 		return
-	}); err != nil {
-		return
-	}
+	})
 
 	c.ctx, c.close = context.WithCancel(ctx)
 	c.opts = opts
 	c.src = src
 	c.onUpdate = onUpdate
-	if c.queueLength, err = c.getQueueLength(); err != nil {
-		return
-	}
+	c.queueLength = c.getQueueLength()
 
 	c.w = newWatcher(c.ctx, c.opts, c.onChunk, TypeChunk, TypeSnapshot)
 	ref = &c
@@ -169,17 +170,18 @@ func (c *Consumer) Meta() (meta Meta, err error) {
 // Close will close the selected instance of Kiroku
 func (c *Consumer) Close() (err error) {
 	if isClosed(c.ctx) {
+		c.swg.Wait()
 		c.w.waitToComplete()
+		_ = c.m.Close()
 		return errors.ErrIsClosed
 	}
 
 	c.close()
+	c.swg.Wait()
 	c.w.waitToComplete()
-	if err = c.w.processAll(); err != nil {
-		return
-	}
-
-	return c.m.Close()
+	processErr := c.w.processAll()
+	closeErr := c.m.Close()
+	return handleTwoErrors(processErr, closeErr)
 }
 
 func (c *Consumer) scan(endOnEOF bool) {
@@ -228,6 +230,7 @@ func (c *Consumer) scan(endOnEOF bool) {
 			}
 
 			resume()
+			err = nil
 
 		default:
 			err = fmt.Errorf("Consumer.scan(): error updating: %v", err)
@@ -246,17 +249,15 @@ func (c *Consumer) sync() (err error) {
 	return
 }
 
-func (c *Consumer) isWithinCapcity() (ok bool, err error) {
+func (c *Consumer) isWithinCapcity() (ok bool) {
 	if c.opts.ConsumerFileLimit <= 0 {
-		return true, nil
+		return true
 	}
 
 	c.mux.Lock()
 	defer c.mux.Unlock()
 	if c.queueLength >= c.opts.ConsumerFileLimit {
-		if c.queueLength, err = c.getQueueLength(); err != nil {
-			return
-		}
+		c.queueLength = c.getQueueLength()
 	}
 
 	ok = c.queueLength < c.opts.ConsumerFileLimit
@@ -269,8 +270,8 @@ func (c *Consumer) isWithinCapcity() (ok bool, err error) {
 	return
 }
 
-func (c *Consumer) getQueueLength() (n int64, err error) {
-	err = filepath.Walk(c.opts.Dir, func(path string, info fs.FileInfo, ierr error) (err error) {
+func (c *Consumer) getQueueLength() (n int64) {
+	_ = filepath.Walk(c.opts.Dir, func(path string, info fs.FileInfo, ierr error) (err error) {
 		switch {
 		case ierr == nil:
 		case os.IsNotExist(ierr):
@@ -328,10 +329,7 @@ func (c *Consumer) getNextFilename(meta Meta) (filename string, err error) {
 }
 
 func (c *Consumer) getNext() (err error) {
-	var ok bool
-	if ok, err = c.isWithinCapcity(); err != nil {
-		return
-	} else if !ok {
+	if !c.isWithinCapcity() {
 		return ErrQueueFull
 	}
 
@@ -346,13 +344,7 @@ func (c *Consumer) getNext() (err error) {
 			return
 		}
 
-		var inRange bool
-		if inRange, err = c.isWithinRange(parsed); err != nil {
-			err = fmt.Errorf("error checking if filename <%s> is within range: %v", filename, err)
-			return
-		}
-
-		if !inRange {
+		if !c.isWithinRange(parsed) {
 			err = io.EOF
 			return
 		}
@@ -374,14 +366,13 @@ func (c *Consumer) getNext() (err error) {
 	return
 }
 
-func (c *Consumer) isWithinRange(filename Filename) (inRange bool, err error) {
+func (c *Consumer) isWithinRange(filename Filename) (inRange bool) {
 	if c.opts.RangeEnd.IsZero() {
-		return true, nil
+		return true
 	}
 
 	rangeEnd := c.opts.RangeEnd.UnixNano()
-	inRange = rangeEnd >= filename.CreatedAt
-	return
+	return rangeEnd >= filename.CreatedAt
 }
 
 func (c *Consumer) shouldDownload(latestSnapshot string) (should bool, err error) {
@@ -426,19 +417,14 @@ func (c *Consumer) getLatestSnapshot() (err error) {
 		return
 	}
 
-	var filename Filename
-	if filename, err = ParseFilename(latestSnapshot); err != nil {
-		return
-	}
+	filename, _ := ParseFilename(latestSnapshot)
 
-	if err = c.m.Update(func(m Meta) (out Meta, err error) {
+	_ = c.m.Update(func(m Meta) (out Meta, err error) {
 		m.LastProcessedTimestamp = filename.CreatedAt
 		m.LastProcessedType = filename.Filetype
 		out = m
 		return
-	}); err != nil {
-		return
-	}
+	})
 
 	if err = c.download(latestSnapshot); err != nil {
 		return fmt.Errorf("error downloading initial snapshot <%s>: %v", latestSnapshot, err)
@@ -504,6 +490,8 @@ func (c *Consumer) downloadTemp(filename string) (tmpFilepath string, err error)
 	defer tmp.Close()
 
 	if err = c.src.Import(c.ctx, c.opts.FullName(), filename, tmp); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpFilepath)
 		err = fmt.Errorf("error downloading from source: %v", err)
 		return
 	}
