@@ -197,7 +197,7 @@ func (p *Producer) export(filename Filename) (err error) {
 		return nil
 	}
 
-	rdr := strings.NewReader(filename.String())
+	rdr := strings.NewReader(newFilename)
 	snapshotName := getSnapshotName(p.opts.FullName())
 	if _, err = p.src.Export(context.Background(), "_latestSnapshots", snapshotName, rdr); err != nil {
 		return fmt.Errorf("error setting latest snapshot: %w", err)
